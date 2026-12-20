@@ -1,11 +1,10 @@
 // Joint les installateurs Windows à la release GitHub du tag courant (v*) et met à jour
 // dans les notes le tableau des tailles et empreintes SHA-256.
 // Utilisé par .github/workflows/ci.yml (GH_TOKEN, GH_REPO, GITHUB_REF_NAME).
+// Toutes les opérations passent par l’API REST GitHub (fetch), brouillons inclus.
 // Usage local : node scripts/release-github.mjs --dry-run [--body-file <fichier>]
-import { spawnSync } from 'child_process'
 import crypto from 'crypto'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
@@ -28,21 +27,23 @@ function fail(message) {
   process.exit(1)
 }
 
-function runGh(ghArgs) {
-  const res = spawnSync('gh', ghArgs, { encoding: 'utf8', env: process.env })
-  if (res.error) throw new Error(`gh introuvable : ${res.error.message}`)
-  if (res.status !== 0) {
-    throw new Error(`gh ${ghArgs[0]} a échoué (code ${res.status}) : ${(res.stderr || res.stdout || '').trim()}`)
-  }
-  return res.stdout
-}
-
-function api(endpoint) {
-  return JSON.parse(runGh(['api', endpoint]))
+async function api(method, endpoint, payload) {
+  const res = await fetch(`https://api.github.com/${endpoint}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(payload ? { 'Content-Type': 'application/json' } : {})
+    },
+    body: payload ? JSON.stringify(payload) : undefined
+  })
+  const text = await res.text()
+  if (!res.ok) throw new Error(`API ${method} ${endpoint} : HTTP ${res.status} ${text.slice(0, 300)}`)
+  return text.trim() ? JSON.parse(text) : null
 }
 
 // L’API d’envoi des fichiers utilise un autre hôte (uploads.github.com).
-// Un envoi direct par l’API fonctionne aussi pour les releases en brouillon.
 async function uploadAsset(releaseId, name, filePath) {
   const buf = fs.readFileSync(filePath)
   const url = `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(name)}`
@@ -59,16 +60,6 @@ async function uploadAsset(releaseId, name, filePath) {
   const text = await res.text()
   if (!res.ok) throw new Error(`Envoi de ${name} : HTTP ${res.status} ${text.slice(0, 300)}`)
   return JSON.parse(text)
-}
-
-function apiPatch(endpoint, payload) {
-  const tmp = path.join(os.tmpdir(), `nx-release-patch-${process.pid}.json`)
-  fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8')
-  try {
-    runGh(['api', '-X', 'PATCH', endpoint, '-H', 'Content-Type: application/json', '--input', tmp])
-  } finally {
-    fs.rmSync(tmp, { force: true })
-  }
 }
 
 function readAssets() {
@@ -133,9 +124,9 @@ function updateBody(body, block) {
   return (trimmed ? `${trimmed}\n\n` : '') + block + '\n'
 }
 
-function findRelease() {
+async function findRelease() {
   for (let page = 1; page <= 20; page++) {
-    const list = api(`repos/${repo}/releases?per_page=100&page=${page}`)
+    const list = await api('GET', `repos/${repo}/releases?per_page=100&page=${page}`)
     if (!Array.isArray(list)) throw new Error('Réponse inattendue de l’API releases.')
     const found = list.find((r) => r.tag_name === tag)
     if (found) return found
@@ -157,13 +148,17 @@ async function main() {
   }
   if (!tag.startsWith('v')) fail(`Le tag ${tag} ne commence pas par v.`)
 
-  let release = findRelease()
+  let release = await findRelease()
   if (!release) {
     console.log(`Aucune release pour ${tag} : création d’un brouillon.`)
-    runGh(['release', 'create', tag, '--title', `NX-UTILITAIRE ${tag.replace(/^v/, '')}`, '--generate-notes', '--draft'])
-    // L’API « releases/tags » ne renvoie pas les brouillons : on relit la liste complète.
-    release = findRelease()
-    if (!release) throw new Error(`Brouillon introuvable pour ${tag} après création.`)
+    release = await api('POST', `repos/${repo}/releases`, {
+      tag_name: tag,
+      name: `NX-UTILITAIRE ${tag.replace(/^v/, '')}`,
+      draft: true,
+      prerelease: false,
+      generate_release_notes: true
+    })
+    if (!release || !release.id) throw new Error(`Création du brouillon impossible pour ${tag}.`)
   }
   console.log(`Release ${tag} trouvée (id ${release.id}, brouillon=${release.draft}).`)
 
@@ -171,7 +166,7 @@ async function main() {
     const existing = (release.assets || []).find((x) => x.name === a.name)
     if (existing) {
       console.log(`Remplacement de ${a.name} (ancien fichier ${existing.id}).`)
-      runGh(['api', '-X', 'DELETE', `repos/${repo}/releases/assets/${existing.id}`])
+      await api('DELETE', `repos/${repo}/releases/assets/${existing.id}`)
     }
   }
   for (const a of assets) {
@@ -179,7 +174,7 @@ async function main() {
     console.log(`Fichier envoyé : ${uploaded.name} (${uploaded.size} octets).`)
   }
 
-  const after = api(`repos/${repo}/releases/${release.id}`)
+  const after = await api('GET', `repos/${repo}/releases/${release.id}`)
   for (const a of assets) {
     const remote = (after.assets || []).find((x) => x.name === a.name)
     if (!remote || remote.size !== a.size) throw new Error(`Fichier joint manquant ou de taille différente : ${a.name}`)
@@ -195,9 +190,9 @@ async function main() {
     patch.draft = false
     patch.make_latest = 'true'
   }
-  apiPatch(`repos/${repo}/releases/${release.id}`, patch)
+  await api('PATCH', `repos/${repo}/releases/${release.id}`, patch)
 
-  const final = api(`repos/${repo}/releases/${release.id}`)
+  const final = await api('GET', `repos/${repo}/releases/${release.id}`)
   if (final.draft) throw new Error('La release est encore en brouillon.')
   for (const a of assets) {
     const remote = (final.assets || []).find((x) => x.name === a.name)
