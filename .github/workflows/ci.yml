@@ -62,8 +62,10 @@ jobs:
       - name: Installer les dépendances
         run: npm ci
 
+      # --publish never : electron-builder ne publie pas lui-même ; l’envoi à la
+      # release du tag est fait par scripts/release-github.mjs à l’étape suivante.
       - name: Construire les installateurs
-        run: npm run dist
+        run: npm run dist -- --publish never
 
       - name: Joindre les fichiers à la release
         env:
