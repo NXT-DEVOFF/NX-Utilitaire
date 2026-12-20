@@ -21,6 +21,7 @@ const END = '<!-- nx-assets:end -->'
 
 const tag = process.env.GITHUB_REF_NAME || ''
 const repo = process.env.GH_REPO || ''
+const token = process.env.GH_TOKEN || ''
 
 function fail(message) {
   console.error('ERREUR : ' + message)
@@ -38,6 +39,26 @@ function runGh(ghArgs) {
 
 function api(endpoint) {
   return JSON.parse(runGh(['api', endpoint]))
+}
+
+// L’API d’envoi des fichiers utilise un autre hôte (uploads.github.com).
+// Un envoi direct par l’API fonctionne aussi pour les releases en brouillon.
+async function uploadAsset(releaseId, name, filePath) {
+  const buf = fs.readFileSync(filePath)
+  const url = `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(name)}`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/octet-stream',
+      'X-GitHub-Api-Version': '2022-11-28'
+    },
+    body: buf
+  })
+  const text = await res.text()
+  if (!res.ok) throw new Error(`Envoi de ${name} : HTTP ${res.status} ${text.slice(0, 300)}`)
+  return JSON.parse(text)
 }
 
 function apiPatch(endpoint, payload) {
@@ -131,7 +152,7 @@ async function main() {
     else process.stdout.write(block + '\n')
     return
   }
-  if (!tag || !repo || !process.env.GH_TOKEN) {
+  if (!tag || !repo || !token) {
     fail('GITHUB_REF_NAME, GH_REPO et GH_TOKEN sont requis.')
   }
   if (!tag.startsWith('v')) fail(`Le tag ${tag} ne commence pas par v.`)
@@ -146,8 +167,17 @@ async function main() {
   }
   console.log(`Release ${tag} trouvée (id ${release.id}, brouillon=${release.draft}).`)
 
-  const files = assets.map((a) => path.join('release', a.name))
-  runGh(['release', 'upload', tag, ...files, '--clobber'])
+  for (const a of assets) {
+    const existing = (release.assets || []).find((x) => x.name === a.name)
+    if (existing) {
+      console.log(`Remplacement de ${a.name} (ancien fichier ${existing.id}).`)
+      runGh(['api', '-X', 'DELETE', `repos/${repo}/releases/assets/${existing.id}`])
+    }
+  }
+  for (const a of assets) {
+    const uploaded = await uploadAsset(release.id, a.name, path.join(root, 'release', a.name))
+    console.log(`Fichier envoyé : ${uploaded.name} (${uploaded.size} octets).`)
+  }
 
   const after = api(`repos/${repo}/releases/${release.id}`)
   for (const a of assets) {
@@ -159,11 +189,13 @@ async function main() {
   }
 
   const newBody = updateBody(after.body, buildBlock(repo, tag, assets))
-  apiPatch(`repos/${repo}/releases/${release.id}`, { body: newBody })
-
+  const patch = { body: newBody }
   if (after.draft) {
-    runGh(['release', 'edit', tag, '--draft=false', '--latest'])
+    // Publie le brouillon (créé par ce workflow ou laissé par une exécution interrompue).
+    patch.draft = false
+    patch.make_latest = 'true'
   }
+  apiPatch(`repos/${repo}/releases/${release.id}`, patch)
 
   const final = api(`repos/${repo}/releases/${release.id}`)
   if (final.draft) throw new Error('La release est encore en brouillon.')
