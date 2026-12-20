@@ -140,7 +140,9 @@ async function main() {
   if (!release) {
     console.log(`Aucune release pour ${tag} : création d’un brouillon.`)
     runGh(['release', 'create', tag, '--title', `NX-UTILITAIRE ${tag.replace(/^v/, '')}`, '--generate-notes', '--draft'])
-    release = api(`repos/${repo}/releases/tags/${tag}`)
+    // L’API « releases/tags » ne renvoie pas les brouillons : on relit la liste complète.
+    release = findRelease()
+    if (!release) throw new Error(`Brouillon introuvable pour ${tag} après création.`)
   }
   console.log(`Release ${tag} trouvée (id ${release.id}, brouillon=${release.draft}).`)
 
@@ -163,7 +165,7 @@ async function main() {
     runGh(['release', 'edit', tag, '--draft=false', '--latest'])
   }
 
-  const final = api(`repos/${repo}/releases/tags/${tag}`)
+  const final = api(`repos/${repo}/releases/${release.id}`)
   if (final.draft) throw new Error('La release est encore en brouillon.')
   for (const a of assets) {
     const remote = (final.assets || []).find((x) => x.name === a.name)
