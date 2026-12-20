@@ -1,0 +1,45 @@
+{
+  "name": "nx-utilitaire",
+  "version": "1.0.0",
+  "description": "NX-UTILITAIRE — All your VPS deployments, one tool.",
+  "main": "./out/main/index.js",
+  "author": "NX",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "icons": "node scripts/generate-icons.mjs",
+    "dist": "npm run build && electron-builder --win nsis portable --x64",
+    "dist:nsis": "npm run build && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "lucide-react": "0.468.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.30.6",
+    "recharts": "2.15.4",
+    "sql.js": "1.17.0",
+    "ssh2": "1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/react": "18.3.33",
+    "@types/react-dom": "18.3.7",
+    "@types/sql.js": "1.16.1",
+    "@types/ssh2": "1.15.6",
+    "@vitejs/plugin-react": "4.7.0",
+    "autoprefixer": "10.4.21",
+    "electron": "36.9.5",
+    "electron-builder": "26.18.1",
+    "electron-vite": "3.1.0",
+    "postcss": "8.5.6",
+    "tailwindcss": "3.4.19",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vitest": "3.2.4"
+  }
+}

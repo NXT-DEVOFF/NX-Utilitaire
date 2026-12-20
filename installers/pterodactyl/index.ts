@@ -1,0 +1,377 @@
+import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
+import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
+import { certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
+import { githubReleases } from '../../src/main/updates/versionService'
+import { validateAppPassword, validateDomain, validateEmail, validateSqlPassword, validateUnixUser } from '../../src/shared/validators'
+
+const fields: ParamField[] = [
+  { key: 'domain', label: 'Domaine du panel', type: 'domain', required: true, group: 'domain', placeholder: 'panel.mondomaine.fr' },
+  { key: 'ssl', label: 'Activer HTTPS (Let’s Encrypt)', type: 'checkbox', default: 'true', group: 'domain' },
+  { key: 'ssl_email', label: 'E-mail Let’s Encrypt', type: 'email', group: 'domain', placeholder: 'admin@mondomaine.fr', help: 'Requis si HTTPS est activé.' },
+  { key: 'admin_email', label: 'E-mail de l’administrateur', type: 'email', required: true, group: 'access', placeholder: 'admin@mondomaine.fr' },
+  { key: 'admin_username', label: 'Nom d’utilisateur administrateur', type: 'text', required: true, group: 'access', validate: 'unix_user', placeholder: 'nxadmin' },
+  { key: 'admin_first_name', label: 'Prénom administrateur', type: 'text', required: true, group: 'access', placeholder: 'Alex' },
+  { key: 'admin_last_name', label: 'Nom administrateur', type: 'text', required: true, group: 'access', placeholder: 'Martin' },
+  { key: 'admin_password', label: 'Mot de passe administrateur', type: 'password', secret: true, required: true, group: 'access', validate: 'app_password', help: '10 caractères minimum, sans espace.' },
+  { key: 'db_password', label: 'Mot de passe de l’utilisateur MariaDB « pterodactyl »', type: 'password', secret: true, required: true, group: 'database', validate: 'sql_password', help: 'Lettres, chiffres et . _ @ # % + = : , - (8 caractères minimum).' }
+]
+
+const NAME_RE = /^[\p{L} '’-]{1,50}$/u
+
+export function buildPanelSteps(version: string, ssl: boolean): PlanStep[] {
+  const steps: PlanStep[] = [
+    {
+      id: 'system',
+      title: 'Installation des dépendances, de PHP 8.3 et de Composer',
+      description: 'Dépôts Ubuntu, PPA Ondřej PHP (si nécessaire), installeur Composer vérifié par signature',
+      script: `apt-get update -y
+apt-get install -y software-properties-common curl apt-transport-https ca-certificates gnupg git unzip tar
+. /etc/os-release
+if [ "$VERSION_ID" != "24.04" ]; then
+  LC_ALL=C.UTF-8 add-apt-repository -y ppa:ondrej/php
+  apt-get update -y
+fi
+apt-get install -y php8.3-cli php8.3-gd php8.3-mysql php8.3-mbstring php8.3-bcmath php8.3-xml php8.3-curl php8.3-zip php8.3-intl php8.3-sqlite3 php8.3-fpm php8.3-opcache php8.3-redis
+if ! command -v composer >/dev/null 2>&1; then
+  EXPECTED=$(curl -fsSL https://composer.github.io/installer.sig)
+  curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php
+  ACTUAL=$(php -r "echo hash_file('sha384', '/tmp/composer-setup.php');")
+  if [ "$EXPECTED" != "$ACTUAL" ]; then
+    echo "Signature du programme d'installation Composer invalide." >&2
+    rm -f /tmp/composer-setup.php
+    exit 1
+  fi
+  php /tmp/composer-setup.php --quiet --install-dir=/usr/local/bin --filename=composer
+  rm -f /tmp/composer-setup.php
+fi
+systemctl enable --now php8.3-fpm
+php -v | head -n 1
+composer --version
+`,
+      verify: 'php -v | head -n 1 && composer --version && systemctl is-active --quiet php8.3-fpm'
+    },
+    {
+      id: 'database',
+      title: 'Installation de MariaDB et Redis, création de la base',
+      script: `apt-get install -y mariadb-server redis-server
+systemctl enable --now mariadb redis-server
+mariadb <<NXSQL
+CREATE DATABASE IF NOT EXISTS panel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'pterodactyl'@'127.0.0.1' IDENTIFIED BY '$NX_DB_PASSWORD';
+ALTER USER 'pterodactyl'@'127.0.0.1' IDENTIFIED BY '$NX_DB_PASSWORD';
+CREATE USER IF NOT EXISTS 'pterodactyl'@'localhost' IDENTIFIED BY '$NX_DB_PASSWORD';
+ALTER USER 'pterodactyl'@'localhost' IDENTIFIED BY '$NX_DB_PASSWORD';
+GRANT ALL PRIVILEGES ON panel.* TO 'pterodactyl'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON panel.* TO 'pterodactyl'@'localhost';
+FLUSH PRIVILEGES;
+NXSQL
+echo "Base panel et utilisateur pterodactyl prêts."
+`,
+      verify: `mariadb -N -e "SHOW DATABASES LIKE 'panel';" | grep -qx panel && REDISCLI_AUTH= redis-cli ping | grep -q PONG && echo "MariaDB et Redis opérationnels"`
+    },
+    {
+      id: 'nginx',
+      title: 'Installation de Nginx',
+      script: `apt-get install -y nginx
+systemctl enable --now nginx
+nginx -t
+`
+    },
+    {
+      id: 'download',
+      title: 'Téléchargement de Pterodactyl depuis la source officielle',
+      description: 'Release GitHub officielle pterodactyl/panel',
+      script: `mkdir -p /var/www/pterodactyl
+find /var/www/pterodactyl -mindepth 1 -maxdepth 1 ! -name '.env' -exec rm -rf {} +
+curl -fsSL -o /tmp/panel.tar.gz "https://github.com/pterodactyl/panel/releases/download/${version}/panel.tar.gz"
+tar -xzf /tmp/panel.tar.gz -C /var/www/pterodactyl
+rm -f /tmp/panel.tar.gz
+test -f /var/www/pterodactyl/artisan
+echo "Pterodactyl ${version} extrait."
+`
+    },
+    {
+      id: 'composer',
+      title: 'Installation des dépendances Composer',
+      script: `cd /var/www/pterodactyl
+COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --optimize-autoloader --no-interaction
+`,
+      verify: 'test -f /var/www/pterodactyl/vendor/autoload.php && echo "Dépendances Composer installées"'
+    },
+    {
+      id: 'configure',
+      title: 'Configuration de Pterodactyl (environnement, base de données, Redis)',
+      script: `cd /var/www/pterodactyl
+[ -f .env ] || cp .env.example .env
+set_env() {
+  key="$1"; value="$2"
+  if grep -q "^\${key}=" .env; then
+    sed -i "s|^\${key}=.*|\${key}=\${value}|" .env
+  else
+    printf '%s=%s\\n' "$key" "$value" >> .env
+  fi
+}
+APP_SCHEME="http"
+if [ "$NX_SSL" = "true" ]; then APP_SCHEME="https"; fi
+set_env APP_ENV production
+set_env APP_DEBUG false
+set_env APP_URL "\${APP_SCHEME}://$NX_DOMAIN"
+set_env APP_TIMEZONE UTC
+set_env APP_ENVIRONMENT_ONLY true
+set_env DB_CONNECTION mysql
+set_env DB_HOST 127.0.0.1
+set_env DB_PORT 3306
+set_env DB_DATABASE panel
+set_env DB_USERNAME pterodactyl
+set_env DB_PASSWORD "$NX_DB_PASSWORD"
+set_env REDIS_HOST 127.0.0.1
+set_env REDIS_PORT 6379
+set_env REDIS_PASSWORD null
+set_env CACHE_DRIVER file
+set_env CACHE_STORE file
+set_env SESSION_DRIVER file
+set_env QUEUE_CONNECTION redis
+set_env HASHIDS_SALT "$(openssl rand -hex 16)"
+chown -R www-data:www-data /var/www/pterodactyl
+chmod -R 775 /var/www/pterodactyl/storage /var/www/pterodactyl/bootstrap/cache
+chmod 640 /var/www/pterodactyl/.env
+sudo -u www-data php artisan key:generate --force
+sudo -u www-data php artisan migrate --seed --force
+sudo -u www-data php artisan --version
+`,
+      verify: 'cd /var/www/pterodactyl && grep -q "^APP_KEY=base64:" .env && echo "Clé applicative générée"'
+    },
+    {
+      id: 'admin',
+      title: 'Création du compte administrateur',
+      script: `cd /var/www/pterodactyl
+EXISTS=$(mariadb -N -B -e "SELECT COUNT(*) FROM panel.users WHERE email='$NX_ADMIN_EMAIL';")
+if [ "$EXISTS" = "0" ]; then
+  sudo -u www-data php artisan p:user:make --email="$NX_ADMIN_EMAIL" --username="$NX_ADMIN_USERNAME" --name-first="$NX_ADMIN_FIRST_NAME" --name-last="$NX_ADMIN_LAST_NAME" --password="$NX_ADMIN_PASSWORD" --admin=1
+  echo "Compte administrateur créé."
+else
+  echo "Le compte administrateur existe déjà : création ignorée."
+fi
+`,
+      verify: `mariadb -N -B -e "SELECT COUNT(*) FROM panel.users WHERE email='$NX_ADMIN_EMAIL' AND root_admin = 1;" | grep -qx 1 && echo "Administrateur vérifié en base"`
+    },
+    {
+      id: 'cron_queue',
+      title: 'Configuration des tâches Cron et du worker de files d’attente',
+      script: `cat > /etc/cron.d/pterodactyl <<'NXCRON'
+* * * * * www-data /usr/bin/php /var/www/pterodactyl/artisan schedule:run >> /dev/null 2>&1
+NXCRON
+chmod 644 /etc/cron.d/pterodactyl
+cat > /etc/systemd/system/pteroq.service <<'NXUNIT'
+[Unit]
+Description=Pterodactyl Queue Worker
+After=redis-server.service mariadb.service
+
+[Service]
+User=www-data
+Group=www-data
+Restart=always
+ExecStart=/usr/bin/php /var/www/pterodactyl/artisan queue:work --queue=high,standard,low --sleep=3 --tries=3
+StartLimitInterval=180
+StartLimitBurst=30
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+NXUNIT
+systemctl daemon-reload
+systemctl enable --now pteroq.service
+`,
+      verify: 'systemctl is-active --quiet pteroq.service && test -f /etc/cron.d/pterodactyl && echo "Worker et cron actifs"'
+    },
+    {
+      id: 'nginx_config',
+      title: 'Configuration de Nginx pour le domaine du panel',
+      script: `cat > /etc/nginx/sites-available/pterodactyl.conf <<NXNGINX
+server {
+    listen 80;
+    listen [::]:80;
+    server_name \${NX_DOMAIN};
+
+    root /var/www/pterodactyl/public;
+    index index.php;
+    charset utf-8;
+
+    location / {
+        try_files \\$uri \\$uri/ /index.php?\\$query_string;
+    }
+
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+
+    access_log off;
+    error_log  /var/log/nginx/pterodactyl.app-error.log error;
+
+    client_max_body_size 100m;
+    client_body_timeout 120s;
+    sendfile off;
+
+    location ~ \\.php\\$ {
+        fastcgi_split_path_info ^(.+\\.php)(/.+)\\$;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param PHP_VALUE "upload_max_filesize = 100M \\n post_max_size=100M";
+        fastcgi_param SCRIPT_FILENAME \\$document_root\\$fastcgi_script_name;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_intercept_errors off;
+        fastcgi_buffer_size 16k;
+        fastcgi_buffers 4 16k;
+        fastcgi_connect_timeout 300;
+        fastcgi_send_timeout 300;
+        fastcgi_read_timeout 300;
+    }
+
+    location ~ /\\.ht {
+        deny all;
+    }
+}
+NXNGINX
+ln -sf /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/sites-enabled/pterodactyl.conf
+nginx -t
+systemctl reload nginx
+`,
+      verify: 'nginx -t 2>&1 | grep -q successful && echo "Configuration Nginx valide"'
+    }
+  ]
+  if (ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))
+  steps.push({
+    id: 'verify',
+    title: 'Vérification des services et de l’accès au panel',
+    script: `systemctl is-active --quiet nginx php8.3-fpm mariadb redis-server pteroq
+cd /var/www/pterodactyl
+sudo -u www-data php artisan --version
+if [ "$NX_SSL" = "true" ]; then
+${httpCodeSnippet(`--resolve "$NX_DOMAIN:443:127.0.0.1" "https://$NX_DOMAIN/"`, '200|301|302|303|307|308')}else
+${httpCodeSnippet(`-H "Host: $NX_DOMAIN" "http://127.0.0.1/"`, '200|301|302|303|307|308')}fi
+echo "Panel opérationnel."
+`,
+    verify: 'systemctl is-active --quiet pteroq.service'
+  })
+  return steps
+}
+
+export const pterodactylInstaller: InstallerModule = {
+  id: 'pterodactyl',
+  softwareId: 'pterodactyl',
+  name: 'Pterodactyl Panel',
+  fields,
+
+  async getAvailableVersions(): Promise<VersionOption[]> {
+    const releases = await githubReleases('pterodactyl/panel', 5)
+    return releases.map((r) => ({
+      value: r.tag,
+      label: `${r.tag}${/^v1\./.test(r.tag) ? ' (branche 1.x)' : /^v2\./.test(r.tag) ? ' (branche 2.x)' : ''}`,
+      detail: r.publishedAt ? `Publiée le ${r.publishedAt.slice(0, 10)}` : undefined
+    }))
+  },
+
+  async validateRequirements(ctx: InstallerContext): Promise<PreflightResult> {
+    const facts = await collectHost(ctx)
+    const p = ctx.params
+    const ssl = p.ssl === 'true'
+    const checks = evaluateHost(facts, {
+      distros: ['ubuntu'],
+      versions: { ubuntu: ['22.04', '24.04'] },
+      archs: ['x86_64', 'aarch64'],
+      minRamMb: 2048,
+      recRamMb: 4096,
+      minDiskGb: 8,
+      systemd: true,
+      freePorts: ssl ? [80, 443] : [80]
+    })
+    if (!/^v\d+\.\d+\.\d+$/.test(ctx.version)) checks.push(check('Version Pterodactyl', false, `Version invalide : ${ctx.version}`))
+    if (ssl) {
+      const e = validateEmail(p.ssl_email ?? '')
+      checks.push(check('E-mail Let’s Encrypt', !e, e ?? p.ssl_email))
+    }
+    const edom = validateDomain(p.domain ?? '')
+    checks.push(check('Domaine du panel', !edom, edom ?? p.domain))
+    const ea = validateEmail(p.admin_email ?? '')
+    checks.push(check('E-mail administrateur', !ea, ea ?? 'Renseignez un e-mail valide.'))
+    const eu = validateUnixUser(p.admin_username ?? '')
+    checks.push(check('Nom d’utilisateur administrateur', !eu, eu ?? p.admin_username))
+    if (p.admin_first_name && !NAME_RE.test(p.admin_first_name)) checks.push(check('Prénom administrateur', false, 'Lettres, espaces, apostrophe et tiret uniquement (50 caractères max).'))
+    if (p.admin_last_name && !NAME_RE.test(p.admin_last_name)) checks.push(check('Nom administrateur', false, 'Lettres, espaces, apostrophe et tiret uniquement (50 caractères max).'))
+    const ep = validateAppPassword(p.admin_password ?? '')
+    checks.push(check('Mot de passe administrateur', !ep, ep ?? `Longueur ${p.admin_password?.length ?? 0} caractères`))
+    const ed = validateSqlPassword(p.db_password ?? '')
+    checks.push(check('Mot de passe MariaDB', !ed, ed ?? 'Format valide'))
+    return makePreflight(checks)
+  },
+
+  generatePlan(ctx: InstallerContext): PlanResult {
+    const p = ctx.params
+    const ssl = p.ssl === 'true'
+    if (!/^v\d+\.\d+\.\d+$/.test(ctx.version)) throw new Error('Version Pterodactyl invalide.')
+    const e1 = validateEmail(p.admin_email ?? '') ?? validateUnixUser(p.admin_username ?? '') ?? validateAppPassword(p.admin_password ?? '') ?? validateSqlPassword(p.db_password ?? '')
+    if (e1) throw new Error(e1)
+    if (validateDomain(p.domain ?? '')) throw new Error('Domaine invalide.')
+    if (ssl && validateEmail(p.ssl_email ?? '')) throw new Error('E-mail Let’s Encrypt requis pour activer HTTPS.')
+    if (!NAME_RE.test(p.admin_first_name ?? '') || !NAME_RE.test(p.admin_last_name ?? '')) throw new Error('Prénom ou nom administrateur invalide.')
+    const scheme = ssl ? 'https' : 'http'
+    return {
+      steps: buildPanelSteps(ctx.version, ssl),
+      meta: {
+        units: ['nginx', 'php8.3-fpm', 'mariadb', 'redis-server', 'pteroq'],
+        supportsUpdate: false,
+        uninstallable: false,
+        result: {
+          url: `${scheme}://${p.domain}`,
+          adminUrl: `${scheme}://${p.domain}/admin`,
+          email: p.admin_email,
+          username: p.admin_username,
+          version: ctx.version,
+          notes: [
+            'Pterodactyl utilise MariaDB (base « panel », utilisateur « pterodactyl »), Redis, PHP 8.3, Nginx, le worker pteroq et le cron.',
+            'Étape suivante : créez un nœud dans le panel (Admin → Nodes) puis installez Pterodactyl Wings avec l’ID et le jeton du nœud.'
+          ]
+        }
+      }
+    }
+  },
+
+  async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
+    const p = ctx.params
+    const ssl = p.ssl === 'true'
+    const codeCmd = ssl
+      ? `curl -k -s -o /dev/null -w '%{http_code}' --max-time 20 --resolve ${p.domain}:443:127.0.0.1 https://${p.domain}/`
+      : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'Host: ${p.domain}' http://127.0.0.1/`
+    const res = await ctx.exec(
+      `echo "UNITS=$(systemctl is-active nginx php8.3-fpm mariadb redis-server pteroq 2>/dev/null | tr '\\n' ',' || true)"; echo "VERSION=$(cd /var/www/pterodactyl && sudo -u www-data php artisan --version 2>/dev/null | head -n 1 || true)"; echo "HTTP=$(${codeCmd} || true)"; echo "CRON=$(test -f /etc/cron.d/pterodactyl && echo ok || echo absent)"`,
+      { sudo: true }
+    )
+    const vals: Record<string, string> = {}
+    for (const line of res.stdout.split('\n')) {
+      const i = line.indexOf('=')
+      if (i > 0) vals[line.slice(0, i)] = line.slice(i + 1).trim()
+    }
+    const units = (vals.UNITS ?? '').split(',').filter(Boolean)
+    const allActive = units.length === 5 && units.every((u) => u === 'active')
+    const httpOk = /^(200|301|302|303|307|308)$/.test(vals.HTTP ?? '')
+    const checks = [
+      { label: 'Services (Nginx, PHP-FPM, MariaDB, Redis, pteroq)', status: allActive ? ('ok' as const) : ('error' as const), detail: units.join(', ') || 'aucun' },
+      { label: 'Application Pterodactyl', status: vals.VERSION ? ('ok' as const) : ('error' as const), detail: vals.VERSION },
+      { label: `Accès ${ssl ? 'https' : 'http'}://${p.domain}`, status: httpOk ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.HTTP}` },
+      { label: 'Tâche Cron', status: vals.CRON === 'ok' ? ('ok' as const) : ('error' as const) }
+    ]
+    return { ok: checks.every((c) => c.status === 'ok'), checks, version: ctx.version }
+  },
+
+  getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
+    const ssl = ctx.params.ssl === 'true'
+    return {
+      url: `${ssl ? 'https' : 'http'}://${ctx.params.domain}`,
+      adminUrl: `${ssl ? 'https' : 'http'}://${ctx.params.domain}/admin`,
+      username: ctx.params.admin_username,
+      email: ctx.params.admin_email,
+      version: verify?.version ?? ctx.version,
+      notes: ['Conservez l’adresse du panel et l’e-mail administrateur. Le mot de passe n’est jamais enregistré dans les journaux.']
+    }
+  }
+}

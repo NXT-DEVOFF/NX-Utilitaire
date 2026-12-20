@@ -1,0 +1,39 @@
+appId: com.nx.utilitaire
+productName: NX-UTILITAIRE
+copyright: Copyright © 2026 NX
+directories:
+  output: release
+  buildResources: resources
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+asar: true
+npmRebuild: false
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: NX-UTILITAIRE
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  installerHeaderIcon: resources/icon.ico
+  deleteAppDataOnUninstall: false
+  artifactName: NX-UTILITAIRE-Setup.${ext}
+portable:
+  artifactName: NX-UTILITAIRE-Portable.${ext}
+  unpackDirName: NX-UTILITAIRE

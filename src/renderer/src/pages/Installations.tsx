@@ -1,0 +1,547 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  Play,
+  RotateCcw,
+  Server,
+  Square,
+  TerminalSquare,
+  Trash2,
+  XCircle
+} from 'lucide-react'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, PageHeader, ProgressBar, Spinner } from '../components/ui'
+import { SoftwareIcon } from '../components/SoftwareIcon'
+import { useToast } from '../lib/toast'
+import { cn, copyText, errText, formatDate, formatDuration, formatTime, timeAgo } from '../lib/utils'
+import type { PageProps } from '../lib/nav'
+import type { Installation, InstallationStatus, LogEntry, LogLevel } from '@shared/types'
+import { SOFTWARE_BY_ID } from '@shared/catalog'
+
+const STATUS_META: Record<InstallationStatus, { label: string; tone: 'gray' | 'green' | 'red' | 'amber' | 'violet' | 'sky' }> = {
+  queued: { label: 'En attente', tone: 'gray' },
+  running: { label: 'En cours', tone: 'violet' },
+  success: { label: 'Terminé', tone: 'green' },
+  failed: { label: 'Échec', tone: 'red' },
+  interrupted: { label: 'Interrompu', tone: 'amber' },
+  cancelled: { label: 'Annulé', tone: 'gray' },
+  simulated: { label: 'Simulation', tone: 'sky' }
+}
+
+const LEVEL_CLASS: Record<LogLevel, string> = {
+  info: 'text-ink-soft',
+  cmd: 'text-accent-soft',
+  out: 'text-zinc-300',
+  warn: 'text-amber-300',
+  error: 'text-rose-300',
+  success: 'text-emerald-300'
+}
+
+type FilterKey = 'all' | 'running' | 'success' | 'failed' | 'interrupted' | 'simulated'
+
+const FILTERS: { key: FilterKey; label: string }[] = [
+  { key: 'all', label: 'Toutes' },
+  { key: 'running', label: 'En cours' },
+  { key: 'success', label: 'Réussies' },
+  { key: 'failed', label: 'Échouées' },
+  { key: 'interrupted', label: 'Interrompues' },
+  { key: 'simulated', label: 'Simulations' }
+]
+
+function matchesFilter(i: Installation, f: FilterKey): boolean {
+  if (f === 'all') return true
+  if (f === 'running') return i.status === 'running' || i.status === 'queued'
+  return i.status === f
+}
+
+function progressPercent(i: Installation): number {
+  if (i.status === 'success' || i.status === 'simulated') return 100
+  if (i.totalSteps <= 0) return 0
+  return Math.min(100, Math.round((i.currentStep / i.totalSteps) * 100))
+}
+
+function logsToText(i: Installation, logs: LogEntry[]): string {
+  const head = `# NX-UTILITAIRE — ${i.softwareName} ${i.version} sur ${i.vpsName}\n# Statut : ${STATUS_META[i.status].label} — ${formatDate(i.createdAt)}\n\n`
+  return (
+    head +
+    logs
+      .map((l) => `[${l.ts}] [${l.level.toUpperCase()}]${l.stepTitle ? ` [${l.stepTitle}]` : ''} ${l.message}`)
+      .join('\n')
+  )
+}
+
+export function InstallationsPage({ navigate, params }: PageProps): JSX.Element {
+  const toast = useToast()
+  const [list, setList] = useState<Installation[]>([])
+  const [loading, setLoading] = useState(true)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [detail, setDetail] = useState<Installation | null>(null)
+  const [logs, setLogs] = useState<LogEntry[]>([])
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [filter, setFilter] = useState<FilterKey>((params.filter as FilterKey) || 'all')
+  const [confirmDelete, setConfirmDelete] = useState<Installation | null>(null)
+  const [busy, setBusy] = useState('')
+  const [mobileDetail, setMobileDetail] = useState(false)
+  const selectedRef = useRef<string | null>(null)
+  const terminalRef = useRef<HTMLDivElement>(null)
+  const autoScrollRef = useRef(true)
+
+  useEffect(() => {
+    selectedRef.current = selectedId
+  }, [selectedId])
+
+  const loadList = useCallback(async () => {
+    try {
+      const data = await window.nx.deployments.list()
+      setList(data)
+      return data
+    } catch (err) {
+      toast.error('Chargement des installations impossible', errText(err))
+      return []
+    } finally {
+      setLoading(false)
+    }
+  }, [toast])
+
+  const loadDetail = useCallback(
+    async (id: string) => {
+      setDetailLoading(true)
+      try {
+        const res = await window.nx.deployments.get(id)
+        if (selectedRef.current !== id) return
+        setDetail(res.installation)
+        setLogs(res.logs)
+        autoScrollRef.current = true
+      } catch (err) {
+        toast.error('Détail indisponible', errText(err))
+      } finally {
+        setDetailLoading(false)
+      }
+    },
+    [toast]
+  )
+
+  const select = useCallback(
+    (id: string) => {
+      setSelectedId(id)
+      selectedRef.current = id
+      setDetail(null)
+      setLogs([])
+      setMobileDetail(true)
+      void loadDetail(id)
+    },
+    [loadDetail]
+  )
+
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      const data = await loadList()
+      if (!alive) return
+      const wanted = params.id && data.some((d) => d.id === params.id) ? params.id : data[0]?.id
+      if (wanted) select(wanted)
+    })()
+    let debounce = 0
+    const off = window.nx.events.on((ev) => {
+      if (ev.type === 'deployment') {
+        const inst = ev.installation
+        setList((prev) => {
+          const exists = prev.some((p) => p.id === inst.id)
+          const next = exists ? prev.map((p) => (p.id === inst.id ? inst : p)) : [inst, ...prev]
+          return next.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        })
+        if (inst.id === selectedRef.current) setDetail(inst)
+        window.clearTimeout(debounce)
+        debounce = window.setTimeout(() => void loadList(), 900)
+      } else if (ev.type === 'log') {
+        if (ev.installationId === selectedRef.current) {
+          setLogs((prev) => (prev.some((l) => l.id === ev.log.id) ? prev : [...prev, ev.log]))
+        }
+      }
+    })
+    return () => {
+      alive = false
+      window.clearTimeout(debounce)
+      off()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (autoScrollRef.current && terminalRef.current) {
+      terminalRef.current.scrollTop = terminalRef.current.scrollHeight
+    }
+  }, [logs])
+
+  const counts = useMemo(() => {
+    const c: Record<FilterKey, number> = { all: list.length, running: 0, success: 0, failed: 0, interrupted: 0, simulated: 0 }
+    for (const i of list) {
+      if (i.status === 'running' || i.status === 'queued') c.running++
+      if (i.status === 'success') c.success++
+      if (i.status === 'failed') c.failed++
+      if (i.status === 'interrupted') c.interrupted++
+      if (i.status === 'simulated') c.simulated++
+    }
+    return c
+  }, [list])
+
+  const filtered = useMemo(() => list.filter((i) => matchesFilter(i, filter)), [list, filter])
+
+  const act = async (label: string, fn: () => Promise<void>): Promise<void> => {
+    setBusy(label)
+    try {
+      await fn()
+    } catch (err) {
+      toast.error('Action impossible', errText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const copyLogs = async (): Promise<void> => {
+    if (!detail) return
+    try {
+      await copyText(logsToText(detail, logs))
+      toast.success('Journaux copiés', 'Le contenu du terminal est dans le presse-papiers.')
+    } catch (err) {
+      toast.error('Copie impossible', errText(err))
+    }
+  }
+
+  const downloadLogs = async (): Promise<void> => {
+    if (!detail) return
+    setBusy('save')
+    try {
+      const p = await window.nx.deployments.saveLogs(detail.id)
+      if (p) toast.success('Journaux enregistrés', p)
+    } catch (err) {
+      toast.error('Enregistrement impossible', errText(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const current = detail ?? list.find((i) => i.id === selectedId) ?? null
+  const software = current ? SOFTWARE_BY_ID[current.softwareId] : undefined
+  const percent = current ? progressPercent(current) : 0
+  const duration = current ? formatDuration((current.finishedAt ? new Date(current.finishedAt).getTime() : Date.now()) - new Date(current.startedAt ?? current.createdAt).getTime()) : ''
+
+  return (
+    <div className="animate-fadeIn">
+      <PageHeader
+        title="Installations"
+        description="Terminal en temps réel, progression par étapes, reprise après interruption et journaux téléchargeables. Les secrets ne sont jamais écrits dans les journaux."
+        actions={
+          <Button variant="secondary" icon={<TerminalSquare size={15} />} onClick={() => navigate('catalog')}>
+            Nouvelle installation
+          </Button>
+        }
+      />
+
+      {loading ? (
+        <div className="flex h-48 items-center justify-center"><Spinner size={24} /></div>
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={<TerminalSquare size={22} />}
+          title="Aucune installation"
+          description="Choisissez un logiciel dans le catalogue, configurez-le et lancez l’installation. Le terminal affichera chaque étape en direct."
+          action={<Button onClick={() => navigate('catalog')}>Ouvrir le catalogue</Button>}
+        />
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
+          {/* List */}
+          <Card className={cn('flex min-h-0 flex-col p-3', mobileDetail && 'hidden xl:flex')}>
+            <div className="mb-2 flex flex-wrap gap-1 px-1">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  onClick={() => setFilter(f.key)}
+                  className={cn('rounded-full px-2.5 py-1 text-[11px] font-semibold transition', filter === f.key ? 'bg-accent/20 text-white' : 'text-ink-muted hover:bg-white/5 hover:text-ink')}
+                >
+                  {f.label} <span className="opacity-60">{counts[f.key]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1" style={{ maxHeight: 'calc(100vh - 260px)' }}>
+              {filtered.length === 0 ? (
+                <p className="px-3 py-8 text-center text-xs text-ink-muted">Aucune installation dans ce filtre.</p>
+              ) : (
+                filtered.map((i) => {
+                  const sw = SOFTWARE_BY_ID[i.softwareId]
+                  const meta = STATUS_META[i.status]
+                  const active = i.id === selectedId
+                  return (
+                    <button
+                      key={i.id}
+                      onClick={() => select(i.id)}
+                      className={cn('w-full rounded-xl border p-3 text-left transition', active ? 'border-accent/45 bg-accent/10' : 'border-transparent hover:border-linehi hover:bg-white/[0.03]')}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <SoftwareIcon icon={sw?.icon ?? 'boxes'} color={sw?.color ?? '#A1A1AA'} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-sm font-semibold text-ink">{i.softwareName}</span>
+                            <Badge tone={meta.tone} dot>{meta.label}</Badge>
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                            {i.vpsName} · {i.version}
+                          </p>
+                          <div className="mt-2 flex items-center gap-2">
+                            <ProgressBar value={progressPercent(i)} tone={i.status === 'failed' ? 'rose' : i.status === 'success' || i.status === 'simulated' ? 'green' : i.status === 'interrupted' ? 'amber' : 'primary'} height={4} />
+                            <span className="w-8 shrink-0 text-right text-[10px] text-ink-faint">{progressPercent(i)}%</span>
+                          </div>
+                          <p className="mt-1.5 text-[10px] text-ink-faint">{timeAgo(i.createdAt)}{i.simulation ? ' · simulation' : ''}</p>
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </Card>
+
+          {/* Detail */}
+          <div className={cn('min-w-0 space-y-4', !mobileDetail && 'hidden xl:block')}>
+            {!current ? (
+              <Card className="p-6">
+                <EmptyState icon={<TerminalSquare size={20} />} title="Sélectionnez une installation" description="Choisissez une tâche dans la liste pour afficher le terminal et le résultat." />
+              </Card>
+            ) : (
+              <>
+                <Card className="p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <button onClick={() => setMobileDetail(false)} className="mt-1 rounded-lg p-1.5 text-ink-muted hover:bg-white/5 hover:text-ink xl:hidden" aria-label="Retour à la liste">
+                        <ChevronLeft size={18} />
+                      </button>
+                      <SoftwareIcon icon={software?.icon ?? 'boxes'} color={software?.color ?? '#A1A1AA'} size="lg" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-lg font-bold text-ink">{current.softwareName}</h2>
+                          <Badge tone={STATUS_META[current.status].tone} dot>{STATUS_META[current.status].label}</Badge>
+                          {current.simulation ? <Badge tone="sky">Simulation</Badge> : null}
+                        </div>
+                        <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
+                          <span className="inline-flex items-center gap-1"><Server size={12} /> {current.vpsName}</span>
+                          <span className="font-mono">v{current.version.replace(/^v/, '')}</span>
+                          <span className="inline-flex items-center gap-1"><Clock size={12} /> {formatDate(current.createdAt)}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {current.status === 'queued' || current.status === 'running' ? (
+                        <Button size="sm" variant="danger" icon={<Square size={13} />} loading={busy === 'cancel'} onClick={() => void act('cancel', async () => { await window.nx.deployments.cancel(current.id); toast.info('Annulation demandée', 'La tâche va s’arrêter proprement.') })}>
+                          Annuler
+                        </Button>
+                      ) : null}
+                      {current.status === 'failed' || current.status === 'interrupted' ? (
+                        <Button size="sm" icon={<RotateCcw size={13} />} loading={busy === 'resume'} onClick={() => void act('resume', async () => { await window.nx.deployments.resume(current.id); toast.info('Reprise lancée', 'L’installation reprend à l’étape en échec.') })}>
+                          Reprendre l’installation
+                        </Button>
+                      ) : null}
+                      {current.status !== 'running' && current.status !== 'queued' ? (
+                        <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} onClick={() => setConfirmDelete(current)}>
+                          Supprimer
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="mt-4">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-ink-soft">
+                        {current.status === 'running' ? current.stepTitle || 'Préparation…' : current.status === 'queued' ? 'En attente dans la file d’attente' : current.status === 'failed' || current.status === 'interrupted' ? `Étape en échec : ${current.stepTitle || '—'}` : current.status === 'simulated' ? 'Simulation terminée' : 'Installation terminée'}
+                      </span>
+                      <span className="text-ink-muted">
+                        Étape {Math.min(current.currentStep + (current.status === 'running' ? 1 : 0), current.totalSteps) || 0}/{current.totalSteps || '—'} · {percent}%
+                      </span>
+                    </div>
+                    <ProgressBar value={percent} tone={current.status === 'failed' ? 'rose' : current.status === 'success' || current.status === 'simulated' ? 'green' : current.status === 'interrupted' ? 'amber' : 'primary'} height={8} />
+                  </div>
+
+                  <div className="mt-4 grid gap-2.5 text-xs sm:grid-cols-4">
+                    <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Démarrée</p>
+                      <p className="mt-0.5 font-medium text-ink-soft">{current.startedAt ? formatDate(current.startedAt) : '—'}</p>
+                    </div>
+                    <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Terminée</p>
+                      <p className="mt-0.5 font-medium text-ink-soft">{current.finishedAt ? formatDate(current.finishedAt) : '—'}</p>
+                    </div>
+                    <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Durée</p>
+                      <p className="mt-0.5 font-medium text-ink-soft">{duration}</p>
+                    </div>
+                    <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Type</p>
+                      <p className="mt-0.5 font-medium text-ink-soft">{current.simulation ? 'Simulation' : current.meta?.composeDir ? 'Docker Compose' : 'SSH / systemd'}</p>
+                    </div>
+                  </div>
+
+                  {current.error ? (
+                    <div className={cn('mt-4 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed', current.status === 'failed' ? 'border-rose-500/30 bg-rose-500/10 text-rose-200' : current.status === 'interrupted' ? 'border-amber-500/30 bg-amber-500/10 text-amber-100' : 'border-line bg-panel/50 text-ink-muted')}>
+                      {current.status === 'failed' ? <XCircle size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
+                      <div>
+                        <p className="font-semibold">{current.status === 'interrupted' ? 'Installation interrompue — reprise possible' : current.status === 'failed' ? 'Échec de l’installation' : 'Information'}</p>
+                        <p className="mt-0.5 break-words opacity-90">{current.error}</p>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {current.status === 'success' || current.status === 'simulated' ? (
+                    <div className="mt-4 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.07] p-4">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+                        <CheckCircle2 size={16} /> {current.status === 'simulated' ? 'Simulation terminée — aucune modification appliquée' : 'Installation vérifiée et opérationnelle'}
+                      </div>
+                      <div className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+                        {current.result.url ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-xs text-ink-muted">Adresse</span>
+                            <a href={current.result.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all text-right font-medium text-accent-soft hover:text-ink">
+                              {current.result.url} <ExternalLink size={12} className="shrink-0" />
+                            </a>
+                          </div>
+                        ) : null}
+                        {current.result.adminUrl && current.result.adminUrl !== current.result.url ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-xs text-ink-muted">Administration</span>
+                            <a href={current.result.adminUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all text-right font-medium text-accent-soft hover:text-ink">
+                              {current.result.adminUrl} <ExternalLink size={12} className="shrink-0" />
+                            </a>
+                          </div>
+                        ) : null}
+                        {current.result.email ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-xs text-ink-muted">E-mail administrateur</span>
+                            <span className="text-right font-medium text-ink">{current.result.email}</span>
+                          </div>
+                        ) : null}
+                        {current.result.username ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-xs text-ink-muted">Nom d’utilisateur</span>
+                            <span className="text-right font-medium text-ink">{current.result.username}</span>
+                          </div>
+                        ) : null}
+                        {current.result.version ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-xs text-ink-muted">Version installée</span>
+                            <span className="text-right font-mono font-medium text-ink">{current.result.version}</span>
+                          </div>
+                        ) : null}
+                      </div>
+                      {(current.result.notes ?? []).length > 0 ? (
+                        <ul className="mt-3 space-y-1.5 border-t border-emerald-500/15 pt-3 text-xs leading-relaxed text-ink-soft">
+                          {(current.result.notes ?? []).map((n, idx) => (
+                            <li key={idx} className="flex items-start gap-2">
+                              <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                              {n}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </Card>
+
+                {/* Terminal */}
+                <Card className="overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/60 px-4 py-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-full bg-rose-400/70" />
+                        <span className="h-2.5 w-2.5 rounded-full bg-amber-400/70" />
+                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/70" />
+                      </span>
+                      <span className="ml-1 text-sm font-semibold text-ink">Terminal</span>
+                      {current.status === 'running' || current.status === 'queued' ? (
+                        <span className="flex items-center gap-1.5 text-[11px] font-medium text-accent-soft">
+                          <span className="h-1.5 w-1.5 animate-pulseSoft rounded-full bg-accent-soft" /> en direct
+                        </span>
+                      ) : null}
+                      <span className="text-[11px] text-ink-faint">{logs.length} ligne(s)</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button size="xs" variant="secondary" icon={<Copy size={13} />} onClick={() => void copyLogs()} disabled={logs.length === 0}>
+                        Copier
+                      </Button>
+                      <Button size="xs" variant="secondary" icon={<Download size={13} />} loading={busy === 'save'} onClick={() => void downloadLogs()} disabled={logs.length === 0}>
+                        Télécharger
+                      </Button>
+                    </div>
+                  </div>
+                  <div
+                    ref={terminalRef}
+                    onScroll={(e) => {
+                      const el = e.currentTarget
+                      autoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70
+                    }}
+                    className="min-h-[260px] overflow-y-auto bg-log px-4 py-3.5 font-mono text-[12px] leading-relaxed"
+                    style={{ maxHeight: 460 }}
+                  >
+                    {detailLoading && logs.length === 0 ? (
+                      <div className="flex h-48 items-center justify-center"><Spinner size={20} /></div>
+                    ) : logs.length === 0 ? (
+                      <div className="flex h-48 flex-col items-center justify-center gap-2 text-zinc-500">
+                        <TerminalSquare size={22} />
+                        <span className="font-sans text-xs">Aucune sortie pour le moment.</span>
+                      </div>
+                    ) : (
+                      logs.slice(-2000).map((l) => (
+                        <div key={l.id} className="flex gap-2.5">
+                          <span className="shrink-0 select-none text-zinc-600">{formatTime(l.ts)}</span>
+                          <span className={cn('min-w-0 whitespace-pre-wrap break-words', LEVEL_CLASS[l.level])}>
+                            {l.level === 'cmd' ? '$ ' : l.level === 'success' ? '✓ ' : l.level === 'error' ? '✗ ' : l.level === 'warn' ? '! ' : ''}
+                            {l.message}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </Card>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        onClose={() => setConfirmDelete(null)}
+        title="Supprimer cette installation ?"
+        message={
+          <>
+            L’entrée <strong className="text-ink">{confirmDelete?.softwareName}</strong> et ses journaux seront supprimés de NX-UTILITAIRE. Le logiciel installé sur le VPS n’est pas touché. Utilisez la page Services pour désinstaller un service.
+          </>
+        }
+        confirmLabel="Supprimer"
+        danger
+        onConfirm={() => {
+          if (!confirmDelete) return
+          const id = confirmDelete.id
+          setConfirmDelete(null)
+          void act('delete', async () => {
+            await window.nx.deployments.remove(id)
+            const data = await loadList()
+            if (selectedId === id) {
+              const next = data[0]?.id ?? null
+              if (next) select(next)
+              else {
+                setSelectedId(null)
+                setDetail(null)
+                setLogs([])
+              }
+            }
+            toast.success('Installation supprimée')
+          })
+        }}
+      />
+    </div>
+  )
+}
