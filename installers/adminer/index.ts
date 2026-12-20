@@ -148,7 +148,7 @@ PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 systemctl enable --now nginx "php\${PHP_VER}-fpm"
 echo "PHP \${PHP_VER} prêt."
 `,
-        verify: `PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;'); systemctl is-active --quiet nginx "php\${PHP_VER}-fpm" && php -v | head -n 1`
+        verify: `PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;'); systemctl is-active --quiet nginx "php\${PHP_VER}-fpm" && php -v | sed -n '1p'`
       },
       {
         id: 'download',
@@ -203,7 +203,7 @@ nginx -t
 systemctl reload nginx
 echo "Configuration appliquée."
 `,
-        verify: `nginx -t 2>&1 | grep -q successful && test -s /etc/nginx/.htpasswd-adminer && test -s /usr/share/adminer/index.php && echo "Nginx et Adminer configurés"`
+        verify: `nginx -t 2>&1 | grep successful >/dev/null && test -s /etc/nginx/.htpasswd-adminer && test -s /usr/share/adminer/index.php && echo "Nginx et Adminer configurés"`
       }
     ]
     if (ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))

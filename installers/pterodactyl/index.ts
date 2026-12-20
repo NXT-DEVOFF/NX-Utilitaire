@@ -45,10 +45,10 @@ if ! command -v composer >/dev/null 2>&1; then
   rm -f /tmp/composer-setup.php
 fi
 systemctl enable --now php8.3-fpm
-php -v | head -n 1
+php -v | sed -n '1p'
 composer --version
 `,
-      verify: 'php -v | head -n 1 && composer --version && systemctl is-active --quiet php8.3-fpm'
+      verify: 'php -v | sed -n "1p" && composer --version && systemctl is-active --quiet php8.3-fpm'
     },
     {
       id: 'database',
@@ -236,7 +236,7 @@ ln -sf /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/sites-enabled/pter
 nginx -t
 systemctl reload nginx
 `,
-      verify: 'nginx -t 2>&1 | grep -q successful && echo "Configuration Nginx valide"'
+      verify: 'nginx -t 2>&1 | grep successful >/dev/null && echo "Configuration Nginx valide"'
     }
   ]
   if (ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))

@@ -76,7 +76,7 @@ systemctl restart apache2
 systemctl is-active --quiet apache2
 echo "Apache HTTP Server installé (port $NX_PORT)."
 `,
-        verify: 'apache2ctl -t 2>&1 | grep -q "Syntax OK" && systemctl is-active --quiet apache2 && apache2 -v | head -n1'
+        verify: 'apache2ctl -t 2>&1 | grep "Syntax OK" >/dev/null && systemctl is-active --quiet apache2 && apache2 -v | sed -n "1p"'
       },
       {
         id: 'verify',

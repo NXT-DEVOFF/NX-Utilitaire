@@ -156,7 +156,7 @@ systemctl restart postgresql
 systemctl is-active --quiet postgresql
 echo "PostgreSQL installé (port $NX_PORT)."
 `,
-        verify: `systemctl is-active --quiet postgresql && runuser -u postgres -- psql -p "$NX_PORT" -tAc "SELECT version();" | grep -q 'PostgreSQL' && echo "PostgreSQL répond sur le port $NX_PORT"`
+        verify: `systemctl is-active --quiet postgresql && runuser -u postgres -- psql -p "$NX_PORT" -tAc "SELECT version();" | grep 'PostgreSQL' >/dev/null && echo "PostgreSQL répond sur le port $NX_PORT"`
       },
       {
         id: 'database',

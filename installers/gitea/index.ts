@@ -131,7 +131,7 @@ for i in $(seq 1 40); do
   sleep 3
 done
 if [ "$OK" != "1" ]; then echo "Gitea ne répond pas après 120 secondes (code $CODE)." >&2; exit 1; fi
-if ! ss -ltnH 2>/dev/null | awk '{print $4}' | grep -q ":$NX_SSH_PORT$"; then
+if ! ss -ltnH 2>/dev/null | awk '{print $4}' | grep ":$NX_SSH_PORT$" >/dev/null; then
   echo "Le port SSH Git $NX_SSH_PORT n’est pas en écoute." >&2; exit 1
 fi
 echo "Gitea opérationnel (web $NX_HTTP_PORT, SSH Git $NX_SSH_PORT)."

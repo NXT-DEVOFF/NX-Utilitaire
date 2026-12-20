@@ -147,7 +147,7 @@ apt-get install -y caddy
 systemctl enable caddy
 echo "Caddy installé."
 `,
-        verify: 'caddy version | head -n1'
+        verify: 'caddy version | sed -n "1p"'
       },
       {
         id: 'configure',
@@ -181,7 +181,7 @@ caddy validate --config /etc/caddy/Caddyfile
 systemctl restart caddy
 echo "Caddyfile appliqué."
 `,
-        verify: 'caddy validate --config /etc/caddy/Caddyfile 2>&1 | grep -q "Valid configuration" && systemctl is-active --quiet caddy && echo "Caddy actif"'
+        verify: 'caddy validate --config /etc/caddy/Caddyfile 2>&1 | grep "Valid configuration" >/dev/null && systemctl is-active --quiet caddy && echo "Caddy actif"'
       },
       {
         id: 'verify',

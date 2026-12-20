@@ -169,7 +169,7 @@ for i in $(seq 1 30); do
   sleep 2
 done
 if [ "$CODE" != "401" ]; then echo "Le tableau de bord n’est pas protégé comme attendu (code $CODE au lieu de 401)." >&2; exit 1; fi
-docker exec nx-traefik traefik version | head -n 2
+docker exec nx-traefik traefik version 2>&1 | sed -n '1,2p'
 echo "Tableau de bord protégé par HTTP Basic (401 sans identifiants)."
 `,
         verify: 'echo "Traefik opérationnel"'

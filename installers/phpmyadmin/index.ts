@@ -96,7 +96,7 @@ PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 systemctl enable --now nginx "php\${PHP_VER}-fpm"
 echo "PHP \${PHP_VER} prêt."
 `,
-        verify: `PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;'); systemctl is-active --quiet nginx "php\${PHP_VER}-fpm" && php -v | head -n 1`
+        verify: `PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;'); systemctl is-active --quiet nginx "php\${PHP_VER}-fpm" && php -v | sed -n '1p'`
       },
       {
         id: 'download',
@@ -173,7 +173,7 @@ systemctl reload nginx
 chown -R www-data:www-data /usr/share/phpmyadmin
 echo "Configuration appliquée."
 `,
-        verify: `nginx -t 2>&1 | grep -q successful && test -s /etc/nginx/.htpasswd-pma && test -s /usr/share/phpmyadmin/config.inc.php && echo "Nginx et phpMyAdmin configurés"`
+        verify: `nginx -t 2>&1 | grep successful >/dev/null && test -s /etc/nginx/.htpasswd-pma && test -s /usr/share/phpmyadmin/config.inc.php && echo "Nginx et phpMyAdmin configurés"`
       }
     ]
     if (ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))

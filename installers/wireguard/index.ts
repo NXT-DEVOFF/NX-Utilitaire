@@ -197,7 +197,7 @@ wg show wg0
 echo "Clé publique du serveur WireGuard : $SERVER_PUBLIC"
 echo "Interface de sortie NAT : \${IFACE:-aucune}"
 `,
-        verify: `systemctl is-active --quiet wg-quick@wg0 && wg show wg0 | grep -q 'interface: wg0' && test "$(wg show wg0 listen-port)" = "$NX_LISTEN_PORT" && stat -c '%a' /etc/wireguard/wg0.conf | grep -qx 600 && echo "Interface wg0 active"`
+        verify: `systemctl is-active --quiet wg-quick@wg0 && wg show wg0 | grep 'interface: wg0' >/dev/null && test "$(wg show wg0 listen-port)" = "$NX_LISTEN_PORT" && stat -c '%a' /etc/wireguard/wg0.conf | grep -qx 600 && echo "Interface wg0 active"`
       }
     ]
 

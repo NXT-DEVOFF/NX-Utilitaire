@@ -253,7 +253,7 @@ export const featherPanelInstaller: InstallerModule = {
         id: 'deploy',
         title: 'Téléchargement du Compose officiel et démarrage de FeatherPanel',
         description: 'docker-compose.yml officiel (branche main), fichier .env protégé, puis docker compose up -d',
-        script: `if [ -f '${DIR}/.env' ] || [ -f '${DIR}/docker-compose.yml' ] || docker volume ls -q --filter 'name=^featherpanel_' 2>/dev/null | grep -q .; then
+        script: `if [ -f '${DIR}/.env' ] || [ -f '${DIR}/docker-compose.yml' ] || docker volume ls -q --filter 'name=^featherpanel_' 2>/dev/null | grep . >/dev/null; then
   echo "Une installation FeatherPanel existe déjà (fichiers dans ${DIR} ou volumes featherpanel_*). Désinstallez-la d’abord : réécrire .env désynchroniserait les mots de passe de la base existante." >&2
   exit 1
 fi
@@ -317,7 +317,7 @@ if [ -L /etc/nginx/sites-enabled/default ]; then rm -f /etc/nginx/sites-enabled/
 nginx -t
 systemctl reload nginx
 `,
-        verify: `nginx -t 2>&1 | grep -q successful && systemctl is-active --quiet nginx && grep -q 'proxy_pass http://127.0.0.1:${port};' /etc/nginx/sites-available/featherpanel.conf && echo "Nginx configuré"`
+        verify: `nginx -t 2>&1 | grep successful >/dev/null && systemctl is-active --quiet nginx && grep -q 'proxy_pass http://127.0.0.1:${port};' /etc/nginx/sites-available/featherpanel.conf && echo "Nginx configuré"`
       })
       if (ssl) {
         // Official FeatherPanel method: certonly (no rewrite of the site file containing `map`),
@@ -341,7 +341,7 @@ nginx -t
 systemctl reload nginx
 certbot certificates --cert-name "$NX_DOMAIN" | sed -n '1,12p'
 `,
-          verify: `test -s "/etc/letsencrypt/live/$NX_DOMAIN/fullchain.pem" && nginx -t 2>&1 | grep -q successful && openssl x509 -in "/etc/letsencrypt/live/$NX_DOMAIN/fullchain.pem" -noout -subject -dates && grep -q 'listen 443 ssl' /etc/nginx/sites-available/featherpanel.conf`
+          verify: `test -s "/etc/letsencrypt/live/$NX_DOMAIN/fullchain.pem" && nginx -t 2>&1 | grep successful >/dev/null && openssl x509 -in "/etc/letsencrypt/live/$NX_DOMAIN/fullchain.pem" -noout -subject -dates && grep -q 'listen 443 ssl' /etc/nginx/sites-available/featherpanel.conf`
         })
       }
       const scheme = ssl ? 'https' : 'http'
@@ -354,7 +354,7 @@ certbot certificates --cert-name "$NX_DOMAIN" | sed -n '1,12p'
 echo "Code HTTP : $CODE"
 case "$CODE" in ${HTTP_OK}) echo "Accès par le domaine opérationnel (${scheme}://${domain})." ;; *) echo "Vérification HTTP échouée (code $CODE)" >&2; exit 1 ;; esac
 `,
-        verify: `nginx -t 2>&1 | grep -q successful && echo "Nginx opérationnel"`
+        verify: `nginx -t 2>&1 | grep successful >/dev/null && echo "Nginx opérationnel"`
       })
     }
 
