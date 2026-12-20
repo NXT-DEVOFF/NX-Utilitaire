@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="NX-UTILITAIRE — Vos VPS en SSH. Vos services déployés." width="100%">
+</p>
+
 # NX-UTILITAIRE
 
 **Tous vos déploiements VPS, dans un seul outil.**
@@ -34,7 +38,8 @@ npm run typecheck    # vérifie TypeScript (main + renderer)
 npm test             # tests unitaires Vitest
 npm run build        # compile main, preload et renderer dans out/
 npm run dist         # construit l'installateur et la version portable (release/)
-npm run icons        # régénère resources/icon.ico et resources/icon.png
+npm run icons        # régénère resources/icon.ico, resources/icon.png et assets/logo.svg
+npm run brand        # régénère assets/logo.png et assets/banner.png depuis les SVG (Chrome ou Edge requis)
 ```
 
 ## Utilisation
@@ -128,7 +133,7 @@ src/shared/      types, interfaces, validateurs, catalogue
 installers/      modules d'installation réels (29 dossiers ; docker/ exporte Docker et Docker Compose)
 scripts/         génération des icônes, tests de fumée de l'interface empaquetée
 resources/       icônes de l'application
-assets/          logo SVG
+assets/          logo et bannière (SVG + PNG)
 documentation/   architecture
 tests/           tests Vitest
 ```

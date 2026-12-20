@@ -1,6 +1,7 @@
 // Generates the NX-UTILITAIRE logo assets without external dependencies:
 // resources/icon.png (256x256), resources/icon.ico (multi-size) and assets/logo.svg.
-// Thème noir sobre : carré anthracite, liseré clair discret, monogramme NX blanc.
+// Thème noir sobre : tuile sombre dégradée, liseré clair discret, monogramme NX blanc,
+// ligne de statut et point vert (voir assets/logo.svg, repris dans assets/banner.svg).
 import fs from 'fs'
 import path from 'path'
 import zlib from 'zlib'
@@ -158,11 +159,32 @@ fs.writeFileSync(path.join(resources, 'icon.png'), images[images.length - 1].png
 
 fs.writeFileSync(
   path.join(assets, 'logo.svg'),
-  `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 48 48">
-  <rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#18181B"/>
-  <rect x="2.25" y="2.25" width="43.5" height="43.5" rx="12.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="0.9"/>
-  <path d="M13.5 33.5V14.5L23.5 33.5V14.5" fill="none" stroke="#FAFAFA" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M28.5 14.5L37.5 33.5M37.5 14.5L28.5 33.5" fill="none" stroke="#FAFAFA" stroke-width="3.6" stroke-linecap="round"/>
+  // Marque synchronisée avec assets/banner.svg et resources/icon.* (npm run brand pour les PNG).
+  `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="nx-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1C1C20"/>
+      <stop offset="1" stop-color="#0B0B0D"/>
+    </linearGradient>
+    <linearGradient id="nx-edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.07"/>
+    </linearGradient>
+    <radialGradient id="nx-sheen" cx="50%" cy="0%" r="78%">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="118" fill="url(#nx-tile)"/>
+  <rect width="512" height="512" rx="118" fill="url(#nx-sheen)"/>
+  <rect x="1.75" y="1.75" width="508.5" height="508.5" rx="116.25" fill="none" stroke="url(#nx-edge)" stroke-width="3.5"/>
+  <g fill="none" stroke="#FAFAFA" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M146 312V148L236 312V148"/>
+    <path d="M286 148L370 312M370 148L286 312"/>
+  </g>
+  <rect x="186" y="366" width="104" height="12" rx="6" fill="#3F3F46"/>
+  <circle cx="318" cy="372" r="20" fill="none" stroke="#34D399" stroke-opacity="0.28" stroke-width="3"/>
+  <circle cx="318" cy="372" r="11" fill="#34D399"/>
 </svg>
 `
 )
