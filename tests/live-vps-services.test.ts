@@ -37,6 +37,8 @@ import {
 
 const ctx = createLiveContext('nx-live-services-')
 let vpsId = ''
+// Captured before any test (and any Docker stack) so cleanup restores the VPS forwarding state as found.
+let initialIpForward = '0'
 const cleanups: { name: string; fn: () => Promise<void> }[] = []
 const installationIds: { id: string; secrets: string[] }[] = []
 
@@ -123,6 +125,8 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     expect(vps.info?.osId).toBe('debian')
     expect(vps.info?.osVersion).toBe('12')
     expect(vps.info?.docker).toBe(true)
+    const fwd = await execVps(vpsId, "cat /proc/sys/net/ipv4/ip_forward | tr -d '[:space:]'")
+    initialIpForward = fwd.stdout.trim() || '0'
     await pull()
   }, 120000)
 
@@ -221,9 +225,12 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     const [mode, phpTag] = perms.stdout.trim().split('\n').map((l) => l.trim())
     expect(mode).toBe('640')
     expect(Number(phpTag)).toBe(1)
-    // The existing phpMyAdmin virtual host still answers.
-    const pma = await execVps(vpsId, "curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H 'Host: pma.example.com' http://127.0.0.1/ || true")
-    expect(pma.stdout.trim()).toBe('401')
+    // The existing phpMyAdmin virtual host still answers: read its server_name from the Nginx config (no hardcoded domain).
+    const pma = await execVps(
+      vpsId,
+      "SN=$(grep -hoE '^[[:space:]]*server_name[[:space:]]+[^_][^;]*' /etc/nginx/sites-enabled/nx-phpmyadmin.conf 2>/dev/null | head -n1 | awk '{print $2}'); if [ -z \"$SN\" ]; then echo NO_SERVER_NAME; else curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H \"Host: $SN\" http://127.0.0.1/ || true; fi"
+    )
+    expect(pma.stdout.trim(), 'vhost phpMyAdmin toujours servi (HTTP 401 attendu)').toBe('401')
     expect(logsText(id)).not.toContain('AdminerWeb_2026')
   }, 450000)
 
@@ -389,8 +396,6 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
   }, 450000)
 
   it('installe WireGuard (wg0, clé client, NAT), vérifie l’interface et le pair puis nettoie', async () => {
-    const prev = await execVps(vpsId, "cat /proc/sys/net/ipv4/ip_forward | tr -d '[:space:]'")
-    const prevForward = prev.stdout.trim() || '0'
     await execVps(vpsId, 'command -v wg >/dev/null 2>&1 || { apt-get update -y >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools >/dev/null; }; command -v wg', { timeoutMs: 180000 })
     const keygen = await execVps(vpsId, 'wg genkey | tee /tmp/nx-wg-client.key | wg pubkey')
     const clientPub = keygen.stdout.trim().split('\n').pop()?.trim() ?? ''
@@ -398,7 +403,7 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     addCleanup('wireguard', async () => {
       await execVps(
         vpsId,
-        `wg-quick down wg0 >/dev/null 2>&1 || true; systemctl disable wg-quick@wg0 >/dev/null 2>&1 || true; rm -f /etc/wireguard/wg0.conf /etc/wireguard/server_private.key /etc/sysctl.d/99-nx-wireguard.conf /tmp/nx-wg-client.key; sysctl -w net.ipv4.ip_forward=${prevForward} >/dev/null 2>&1 || true; DEBIAN_FRONTEND=noninteractive apt-get purge -y wireguard wireguard-tools >/dev/null 2>&1 || true; apt-get autoremove -y >/dev/null 2>&1 || true`
+        `wg-quick down wg0 >/dev/null 2>&1 || true; systemctl disable wg-quick@wg0 >/dev/null 2>&1 || true; rm -f /etc/wireguard/wg0.conf /etc/wireguard/server_private.key /etc/sysctl.d/99-nx-wireguard.conf /tmp/nx-wg-client.key; sysctl -w net.ipv4.ip_forward=${initialIpForward} >/dev/null 2>&1 || true; DEBIAN_FRONTEND=noninteractive apt-get purge -y wireguard wireguard-tools >/dev/null 2>&1 || true; apt-get autoremove -y >/dev/null 2>&1 || true`
       )
     })
     const params = {
