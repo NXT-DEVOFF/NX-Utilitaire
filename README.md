@@ -27,6 +27,19 @@ Après compilation (`npm run dist`) :
   menu Démarrer, désinstallation, conservation des données lors des mises à jour).
 - `release/NX-UTILITAIRE-Portable.exe` — version portable.
 
+## Intégration continue
+
+Le workflow GitHub Actions `.github/workflows/ci.yml` lance `npm run typecheck` et
+`npm test` à chaque push sur `main` et à chaque pull request vers `main`.
+
+Sur un tag `v*`, il reconstruit `NX-UTILITAIRE-Setup.exe` et `NX-UTILITAIRE-Portable.exe`
+(versions non signées), les joint à la release GitHub du tag avec
+`scripts/release-github.mjs` et met à jour dans ses notes le tableau des tailles et
+empreintes SHA-256. Si la release n’existe pas encore, elle est créée en brouillon puis
+publiée une fois les fichiers joints ; un brouillon existant pour le tag est publié de
+la même façon. Relancer le workflow sur un tag remplace les fichiers joints et
+actualise leurs empreintes dans les notes.
+
 ## Démarrage rapide (développement)
 
 Prérequis : Windows 10/11 x64, Node.js 20 ou plus récent, npm.
