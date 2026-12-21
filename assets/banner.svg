@@ -8,17 +8,29 @@
       <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="b-tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1C1C20"/>
-      <stop offset="1" stop-color="#0B0B0D"/>
+      <stop offset="0" stop-color="#24242B"/>
+      <stop offset="1" stop-color="#09090B"/>
     </linearGradient>
     <linearGradient id="b-edge" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.06"/>
     </linearGradient>
     <radialGradient id="b-sheen" cx="50%" cy="0%" r="78%">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/>
       <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
+    <radialGradient id="b-glow" cx="74%" cy="88%" r="42%">
+      <stop offset="0" stop-color="#34D399" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#34D399" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="b-prompt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6EE7B7"/>
+      <stop offset="1" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="b-cursor" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FAFAFA"/>
+      <stop offset="1" stop-color="#8E8E96"/>
+    </linearGradient>
     <linearGradient id="b-bar" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#FAFAFA"/>
       <stop offset="1" stop-color="#71717A"/>
@@ -35,16 +47,16 @@
 
   <!-- Logo (marque) — géométrie synchronisée avec assets/logo.svg et resources/icon.* -->
   <g transform="translate(72 58) scale(0.166)">
-    <rect width="512" height="512" rx="118" fill="url(#b-tile)"/>
-    <rect width="512" height="512" rx="118" fill="url(#b-sheen)"/>
-    <rect x="1.75" y="1.75" width="508.5" height="508.5" rx="116.25" fill="none" stroke="url(#b-edge)" stroke-width="3.5"/>
-    <g fill="none" stroke="#FAFAFA" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M146 312V148L236 312V148"/>
-      <path d="M286 148L370 312M370 148L286 312"/>
+    <rect width="512" height="512" rx="116" fill="url(#b-tile)"/>
+    <rect width="512" height="512" rx="116" fill="url(#b-sheen)"/>
+    <rect width="512" height="512" rx="116" fill="url(#b-glow)"/>
+    <rect x="1.75" y="1.75" width="508.5" height="508.5" rx="114.25" fill="none" stroke="url(#b-edge)" stroke-width="3.5"/>
+    <g fill="none" stroke="#FAFAFA" stroke-width="38" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M138 296V124L234 296V124"/>
+      <path d="M286 124L376 296M376 124L286 296"/>
     </g>
-    <rect x="186" y="366" width="104" height="12" rx="6" fill="#3F3F46"/>
-    <circle cx="318" cy="372" r="20" fill="none" stroke="#34D399" stroke-opacity="0.28" stroke-width="3"/>
-    <circle cx="318" cy="372" r="11" fill="#34D399"/>
+    <path d="M194 350L220 378L194 406" fill="none" stroke="url(#b-prompt)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="244" y="388" width="92" height="24" rx="12" fill="url(#b-cursor)"/>
   </g>
 
   <!-- En-tête -->
