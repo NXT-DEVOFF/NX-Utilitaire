@@ -1194,6 +1194,23 @@ describe('Choix du mode d’accès (adresse IP ou sous-domaine)', () => {
     expect(ipPre.checks.find((c) => c.label === 'Port 80')?.status).toBe('error')
     const domPre = await preflight({ ...sampleParams('pterodactyl'), access_mode: 'domain', ssl: 'false' })
     expect(domPre.checks.find((c) => c.label === 'Port 80')?.status).toBe('ok')
+    // Le détail d’un contrôle valide montre la valeur saisie, pas un message d’aide.
+    const emailCheck = domPre.checks.find((c) => c.label === 'E-mail administrateur')
+    expect(emailCheck?.status).toBe('ok')
+    expect(emailCheck?.detail).toBe('admin@example.com')
+    expect(domPre.checks.find((c) => c.label === 'Prénom administrateur')?.status).toBe('ok')
+    expect(domPre.checks.find((c) => c.label === 'Nom administrateur')?.status).toBe('ok')
+    const badEmail = await preflight({ ...sampleParams('pterodactyl'), access_mode: 'domain', ssl: 'false', admin_email: 'pas-un-email' })
+    expect(badEmail.ok).toBe(false)
+    expect(badEmail.checks.find((c) => c.label === 'E-mail administrateur')?.status).toBe('error')
+    // Prénom et nom sont obligatoires et doivent contenir au moins une lettre.
+    for (const [key, label] of [['admin_first_name', 'Prénom administrateur'], ['admin_last_name', 'Nom administrateur']] as const) {
+      for (const bad of ['', '   ', 'Alex2', 'a'.repeat(51)]) {
+        const res = await preflight({ ...sampleParams('pterodactyl'), access_mode: 'domain', ssl: 'false', [key]: bad })
+        expect(res.ok, `${label} = ${JSON.stringify(bad)}`).toBe(false)
+        expect(res.checks.find((c) => c.label === label)?.status).toBe('error')
+      }
+    }
   })
 
   it('Nextcloud en mode sous-domaine HTTPS : overwriteprotocol et overwrite.cli.url configurés ; Nginx gère apt et dnf', async () => {

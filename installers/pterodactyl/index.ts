@@ -20,6 +20,11 @@ const fields: ParamField[] = [
 
 const NAME_RE = /^[\p{L} '’-]{1,50}$/u
 
+function validAdminName(value: string | undefined): boolean {
+  const v = (value ?? '').trim()
+  return v.length > 0 && NAME_RE.test(v) && /\p{L}/u.test(v)
+}
+
 export function buildPanelSteps(version: string, ssl: boolean, panelUrl: string, serverName: string, webProbe: string): PlanStep[] {
   const steps: PlanStep[] = [
     {
@@ -292,11 +297,14 @@ export const pterodactylInstaller: InstallerModule = {
     if (!/^v\d+\.\d+\.\d+$/.test(ctx.version)) checks.push(check('Version Pterodactyl', false, `Version invalide : ${ctx.version}`))
     for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine du panel', false, e))
     const ea = validateEmail(p.admin_email ?? '')
-    checks.push(check('E-mail administrateur', !ea, ea ?? 'Renseignez un e-mail valide.'))
+    checks.push(check('E-mail administrateur', !ea, ea ?? p.admin_email))
     const eu = validateUnixUser(p.admin_username ?? '')
     checks.push(check('Nom d’utilisateur administrateur', !eu, eu ?? p.admin_username))
-    if (p.admin_first_name && !NAME_RE.test(p.admin_first_name)) checks.push(check('Prénom administrateur', false, 'Lettres, espaces, apostrophe et tiret uniquement (50 caractères max).'))
-    if (p.admin_last_name && !NAME_RE.test(p.admin_last_name)) checks.push(check('Nom administrateur', false, 'Lettres, espaces, apostrophe et tiret uniquement (50 caractères max).'))
+    const firstOk = validAdminName(p.admin_first_name)
+    const lastOk = validAdminName(p.admin_last_name)
+    const nameHelp = 'Requis : lettres, espaces, apostrophe et tiret uniquement (50 caractères max).'
+    checks.push(check('Prénom administrateur', firstOk, firstOk ? (p.admin_first_name ?? '').trim() : nameHelp))
+    checks.push(check('Nom administrateur', lastOk, lastOk ? (p.admin_last_name ?? '').trim() : nameHelp))
     const ep = validateAppPassword(p.admin_password ?? '')
     checks.push(check('Mot de passe administrateur', !ep, ep ?? `Longueur ${p.admin_password?.length ?? 0} caractères`))
     const ed = validateSqlPassword(p.db_password ?? '')
@@ -311,7 +319,7 @@ export const pterodactylInstaller: InstallerModule = {
     if (access.errors.length) throw new Error(access.errors[0])
     const e1 = validateEmail(p.admin_email ?? '') ?? validateUnixUser(p.admin_username ?? '') ?? validateAppPassword(p.admin_password ?? '') ?? validateSqlPassword(p.db_password ?? '')
     if (e1) throw new Error(e1)
-    if (!NAME_RE.test(p.admin_first_name ?? '') || !NAME_RE.test(p.admin_last_name ?? '')) throw new Error('Prénom ou nom administrateur invalide.')
+    if (!validAdminName(p.admin_first_name) || !validAdminName(p.admin_last_name)) throw new Error('Prénom ou nom administrateur invalide.')
     const ssl = access.ssl
     const safeHost = !validateHost(ctx.vps.host.trim()) ? ctx.vps.host.trim() : 'localhost'
     const baseUrl = accessUrl(access, { host: safeHost })
