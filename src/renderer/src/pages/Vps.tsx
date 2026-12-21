@@ -267,7 +267,7 @@ function VpsFormModal({ open, initial, onClose, onSaved }: { open: boolean; init
         </div>
       </div>
 
-      <div className="mt-4 rounded-2xl border border-line bg-panel/50 p-4">
+      <div className="mt-4 rounded-xl border border-line bg-panel/50 p-4">
         <div className="mb-3 flex items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold text-ink">Authentification SSH</p>

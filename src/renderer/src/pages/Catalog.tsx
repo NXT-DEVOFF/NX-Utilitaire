@@ -12,7 +12,6 @@ import {
   Globe,
   Info,
   Monitor,
-  Plus,
   Rocket,
   Search,
   Server,
@@ -24,9 +23,10 @@ import { SoftwareIcon } from '../components/SoftwareIcon'
 import { useToast } from '../lib/toast'
 import { cn, errText } from '../lib/utils'
 import type { PageProps } from '../lib/nav'
-import type { CatalogEntry, DnsCheck, ParamField, PreflightResult, Vps, VersionOption } from '@shared/types'
+import type { CatalogEntry, DnsCheck, Domain, ParamField, PreflightResult, Vps, VersionOption } from '@shared/types'
 import { CATEGORY_LABELS, type SoftwareCategory } from '@shared/types'
-import { validateEmail, validateField, validateParams } from '@shared/validators'
+import { ACCESS_MODE_CHOICES, ACCESS_MODE_KEY, isFieldVisible, type AccessMode } from '@shared/access'
+import { validateDomain, validateField } from '@shared/validators'
 
 const CATEGORY_ORDER: SoftwareCategory[] = ['panels', 'databases', 'web', 'docker', 'monitoring', 'services']
 
@@ -38,7 +38,9 @@ function WizardField({
   onChange,
   error,
   secretVisible,
-  toggleSecret
+  toggleSecret,
+  suggestions,
+  onSuggestion
 }: {
   field: ParamField
   value: string
@@ -46,7 +48,44 @@ function WizardField({
   error?: string
   secretVisible: boolean
   toggleSecret: () => void
+  suggestions?: string[]
+  onSuggestion?: (v: string) => void
 }): JSX.Element {
+  if (field.key === ACCESS_MODE_KEY) {
+    return (
+      <div className="sm:col-span-2">
+        <p className="label-base">{field.label}</p>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {ACCESS_MODE_CHOICES.map((choice) => {
+            const selected = value === choice.value
+            return (
+              <button
+                key={choice.value}
+                type="button"
+                onClick={() => onChange(choice.value)}
+                aria-pressed={selected}
+                className={cn(
+                  'flex items-start gap-3 rounded-xl border p-3.5 text-left transition',
+                  selected ? 'border-accent/50 bg-accent/10' : 'border-line bg-panel/40 hover:border-linehi'
+                )}
+              >
+                <span className={cn('mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border', selected ? 'border-accent bg-accent text-on-accent' : 'border-linehi')}>
+                  {selected ? <Check size={12} /> : null}
+                </span>
+                {choice.value === 'domain' ? <Globe size={16} className="mt-0.5 shrink-0 text-ink-muted" /> : <Server size={16} className="mt-0.5 shrink-0 text-ink-muted" />}
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-ink">{choice.label}</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-muted">{choice.description}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        {field.help && !error ? <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">{field.help}</p> : null}
+        {error ? <p className="mt-1.5 text-xs font-medium text-rose-400">{error}</p> : null}
+      </div>
+    )
+  }
   if (field.type === 'checkbox') {
     return (
       <div className="rounded-xl border border-line bg-panel/40 p-3.5 sm:col-span-2">
@@ -57,36 +96,53 @@ function WizardField({
   const wide = field.type === 'textarea' || field.key === 'allowed_ips'
   const isSecret = Boolean(field.secret || field.type === 'password')
   return (
-    <Field label={field.label} required={field.required} error={error} help={field.help} className={cn(wide && 'sm:col-span-2')}>
-      {field.type === 'select' ? (
-        <Select value={value} onChange={(e) => onChange(e.target.value)}>
-          {(field.options ?? []).map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
+    <div className={cn(wide && 'sm:col-span-2')}>
+      <Field label={field.label} required={field.required} error={error} help={field.help}>
+        {field.type === 'select' ? (
+          <Select value={value} onChange={(e) => onChange(e.target.value)}>
+            {(field.options ?? []).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        ) : field.type === 'textarea' ? (
+          <Textarea value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} rows={3} />
+        ) : isSecret ? (
+          <div className="relative">
+            <Input type={secretVisible ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} autoComplete="new-password" className="pr-10" />
+            <button type="button" onClick={toggleSecret} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted transition hover:text-ink" aria-label="Afficher ou masquer">
+              {secretVisible ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+        ) : (
+          <Input
+            type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : 'text'}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={field.placeholder}
+            min={field.min}
+            max={field.max}
+            spellCheck={false}
+          />
+        )}
+      </Field>
+      {field.key === 'domain' && suggestions && suggestions.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-ink-faint">Suggestions :</span>
+          {suggestions.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => onSuggestion?.(s)}
+              className="rounded-full border border-line bg-panel/60 px-2.5 py-1 font-mono text-[11px] text-ink-soft transition hover:border-accent/50 hover:text-ink"
+            >
+              {s}
+            </button>
           ))}
-        </Select>
-      ) : field.type === 'textarea' ? (
-        <Textarea value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} rows={3} />
-      ) : isSecret ? (
-        <div className="relative">
-          <Input type={secretVisible ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} autoComplete="new-password" className="pr-10" />
-          <button type="button" onClick={toggleSecret} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted transition hover:text-ink" aria-label="Afficher ou masquer">
-            {secretVisible ? <EyeOff size={15} /> : <Eye size={15} />}
-          </button>
         </div>
-      ) : (
-        <Input
-          type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : 'text'}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={field.placeholder}
-          min={field.min}
-          max={field.max}
-          spellCheck={false}
-        />
-      )}
-    </Field>
+      ) : null}
+    </div>
   )
 }
 
@@ -113,6 +169,7 @@ function InstallWizard({
   const [step, setStep] = useState(0)
   const [vpsList, setVpsList] = useState<Vps[]>([])
   const [vpsLoading, setVpsLoading] = useState(true)
+  const [domains, setDomains] = useState<Domain[]>([])
   const [selectedVps, setSelectedVps] = useState<string[]>([])
   const [versions, setVersions] = useState<VersionOption[] | null>(null)
   const [versionsLoading, setVersionsLoading] = useState(true)
@@ -134,12 +191,32 @@ function InstallWizard({
   const [launchError, setLaunchError] = useState('')
 
   const fields = software.fields
-  const generalFields = useMemo(() => fields.filter((f) => f.group === 'general'), [fields])
-  const domainFields = useMemo(() => fields.filter((f) => f.group === 'domain'), [fields])
-  const accessFields = useMemo(() => fields.filter((f) => f.group === 'access' || f.group === 'database' || !f.group), [fields])
-  const advancedFields = useMemo(() => fields.filter((f) => f.group === 'advanced'), [fields])
-  const hasDomainField = domainFields.some((f) => f.key === 'domain')
-  const isDomain = Boolean(params.domain)
+  const hasAccessChoice = useMemo(() => fields.some((f) => f.key === ACCESS_MODE_KEY), [fields])
+  const accessModeValue: AccessMode | null = hasAccessChoice ? (params.access_mode === 'domain' ? 'domain' : 'ip') : null
+  const visibleFields = useMemo(() => fields.filter((f) => isFieldVisible(f, accessModeValue)), [fields, accessModeValue])
+  const generalFields = useMemo(() => visibleFields.filter((f) => f.group === 'general'), [visibleFields])
+  const domainFields = useMemo(() => visibleFields.filter((f) => f.group === 'domain'), [visibleFields])
+  const accessFields = useMemo(() => visibleFields.filter((f) => f.group === 'access' || f.group === 'database' || !f.group), [visibleFields])
+  const advancedFields = useMemo(() => visibleFields.filter((f) => f.group === 'advanced'), [visibleFields])
+  const hasDomainField = fields.some((f) => f.key === 'domain')
+  const selectedVpsObj = useMemo(() => vpsList.find((v) => v.id === selectedVps[0]), [vpsList, selectedVps])
+  const domainSuggestions = useMemo(() => {
+    const bases: string[] = []
+    if (selectedVpsObj?.domain) bases.push(selectedVpsObj.domain.trim().toLowerCase())
+    for (const d of domains) {
+      if (selectedVpsObj?.id && d.vpsId && d.vpsId !== selectedVpsObj.id) continue
+      bases.push(d.name.trim().toLowerCase())
+    }
+    const slug = software.id.replace(/[^a-z0-9-]/g, '') || 'app'
+    const out: string[] = []
+    for (const base of bases) {
+      if (!base) continue
+      const labels = base.split('.').length
+      if (labels >= 3) out.push(base)
+      else out.push(`${slug}.${base}`)
+    }
+    return Array.from(new Set(out)).filter((d) => !validateDomain(d)).slice(0, 6)
+  }, [selectedVpsObj, domains, software.id])
 
   const loadVersions = useCallback(async () => {
     setVersionsLoading(true)
@@ -167,6 +244,12 @@ function InstallWizard({
       .finally(() => {
         if (alive) setVpsLoading(false)
       })
+    window.nx.domains
+      .list()
+      .then((list) => {
+        if (alive) setDomains(list)
+      })
+      .catch(() => undefined)
     void loadVersions()
     return () => {
       alive = false
@@ -183,16 +266,38 @@ function InstallWizard({
   const stepErrors = useMemo(() => {
     const out: Record<string, string> = {}
     for (const f of stepFields) {
-      const err = validateField(f, params[f.key])
+      let err = validateField(f, params[f.key])
+      if (!err && hasAccessChoice && accessModeValue === 'domain') {
+        if (f.key === 'domain' && !(params.domain ?? '').trim()) err = 'Sous-domaine ou domaine requis pour ce mode d’accès.'
+        if (f.key === 'ssl_email' && params.ssl === 'true' && !(params.ssl_email ?? '').trim()) err = 'E-mail requis pour activer HTTPS.'
+      }
       if (err) out[f.key] = err
     }
     return out
-  }, [stepFields, params])
+  }, [stepFields, params, hasAccessChoice, accessModeValue])
+
+  // Only the fields relevant to the selected access mode are sent to preflight and deployment:
+  // a value entered in domain mode and then hidden by switching to IP mode cannot block validation.
+  const payloadParams = useMemo(() => {
+    const out: Record<string, string> = {}
+    for (const f of visibleFields) out[f.key] = params[f.key] ?? ''
+    return out
+  }, [visibleFields, params])
 
   const updateParam = (key: string, value: string): void => {
-    setParams((p) => ({ ...p, [key]: value }))
+    setParams((p) => {
+      const next = { ...p, [key]: value }
+      if (key === ACCESS_MODE_KEY) {
+        if (value === 'ip') {
+          if ('domain' in next) next.domain = ''
+          if ('ssl_email' in next) next.ssl_email = ''
+        }
+        if (value === 'domain' && !(next.domain ?? '').trim() && domainSuggestions[0]) next.domain = domainSuggestions[0]
+      }
+      return next
+    })
     setTouched((t) => ({ ...t, [key]: true }))
-    if (key === 'domain') {
+    if (key === 'domain' || key === ACCESS_MODE_KEY) {
       setDnsCheck(null)
       setDnsError('')
     }
@@ -225,7 +330,7 @@ function InstallWizard({
     setPreflight({ ...state })
     for (const id of selectedVps) {
       try {
-        const result = await window.nx.catalog.preflight({ softwareId: software.id, vpsId: id, version, params })
+        const result = await window.nx.catalog.preflight({ softwareId: software.id, vpsId: id, version, params: payloadParams })
         state[id] = { result }
       } catch (err) {
         state[id] = { error: errText(err) }
@@ -292,7 +397,7 @@ function InstallWizard({
     setLaunching(true)
     setLaunchError('')
     try {
-      const created = await window.nx.deployments.start({ softwareId: software.id, vpsIds: selectedVps, version, params, simulate })
+      const created = await window.nx.deployments.start({ softwareId: software.id, vpsIds: selectedVps, version, params: payloadParams, simulate })
       toast.success(simulate ? 'Simulation lancée' : 'Installation lancée', `${created.length} tâche(s) créée(s). Suivez la progression dans la page Installations.`)
       onLaunched(created.map((c) => c.id))
     } catch (err) {
@@ -320,10 +425,19 @@ function InstallWizard({
           error={showErrors || touched[f.key] ? stepErrors[f.key] : undefined}
           secretVisible={Boolean(secretVisible[f.key])}
           toggleSecret={() => setSecretVisible((s) => ({ ...s, [f.key]: !s[f.key] }))}
+          suggestions={f.key === 'domain' && accessModeValue === 'domain' ? domainSuggestions : undefined}
+          onSuggestion={(v) => updateParam('domain', v)}
         />
       ))}
     </div>
   )
+
+  const summaryValue = (f: ParamField, value: string): string => {
+    if (f.key === ACCESS_MODE_KEY) return ACCESS_MODE_CHOICES.find((c) => c.value === value)?.label ?? value
+    if (f.secret || f.type === 'password') return secretMask(value)
+    if (f.type === 'checkbox') return value === 'true' ? 'Oui' : 'Non'
+    return value || '—'
+  }
 
   const footer = (
     <>
@@ -365,7 +479,7 @@ function InstallWizard({
       onClose={launching ? () => undefined : onClose}
       title={`Installer ${software.name}`}
       subtitle={`Étape ${step + 1} sur ${WIZARD_STEPS.length} — ${WIZARD_STEPS[step]}`}
-      icon={<SoftwareIcon icon={software.icon} color={software.color} />}
+      icon={<SoftwareIcon icon={software.icon} />}
       size="xl"
       footer={footer}
     >
@@ -435,7 +549,7 @@ function InstallWizard({
         <div>
           <div className="mb-4 rounded-xl border border-line bg-panel/40 p-4">
             <div className="flex items-start gap-3">
-              <SoftwareIcon icon={software.icon} color={software.color} />
+              <SoftwareIcon icon={software.icon} />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-ink">{software.name}</p>
                 <p className="mt-1 text-xs leading-relaxed text-ink-muted">{software.description}</p>
@@ -497,7 +611,7 @@ function InstallWizard({
             <div>
               <h3 className="mb-2.5 text-sm font-semibold text-ink">Domaine & accès web</h3>
               {renderFields(domainFields)}
-              {hasDomainField ? (
+              {hasDomainField && accessModeValue === 'domain' ? (
                 <div className="mt-3 rounded-xl border border-line bg-panel/40 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm font-medium text-ink-soft">
@@ -519,6 +633,12 @@ function InstallWizard({
                     </div>
                   ) : null}
                 </div>
+              ) : null}
+              {hasAccessChoice && accessModeValue === 'ip' ? (
+                <p className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-panel/40 px-3.5 py-2.5 text-[11px] leading-relaxed text-ink-muted">
+                  <Server size={14} className="mt-0.5 shrink-0 text-accent-soft" />
+                  Accès par adresse IP : le service sera joignable directement sur l’adresse IP du VPS et le port configuré. Aucun domaine ni certificat n’est nécessaire.
+                </p>
               ) : null}
             </div>
           ) : null}
@@ -632,13 +752,12 @@ function InstallWizard({
               <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">Logiciel</dt><dd className="text-right font-medium text-ink">{software.name}</dd></div>
               <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">Version</dt><dd className="text-right font-mono text-ink">{version}</dd></div>
               <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">VPS cibles</dt><dd className="text-right font-medium text-ink">{selectedVps.map((id) => vpsList.find((v) => v.id === id)?.name ?? id).join(', ')}</dd></div>
-              {fields.map((f) => {
-                const secret = Boolean(f.secret || f.type === 'password')
+              {visibleFields.map((f) => {
                 const value = params[f.key] ?? ''
                 return (
                   <div key={f.key} className="flex justify-between gap-3 sm:col-span-2">
                     <dt className="text-ink-muted">{f.label}</dt>
-                    <dd className="max-w-[60%] break-words text-right font-medium text-ink">{secret ? secretMask(value) : f.type === 'checkbox' ? (value === 'true' ? 'Oui' : 'Non') : value || '—'}</dd>
+                    <dd className="max-w-[60%] break-words text-right font-medium text-ink">{summaryValue(f, value)}</dd>
                   </div>
                 )
               })}
@@ -750,7 +869,7 @@ export function CatalogPage({ params, navigate, settings }: PageProps): JSX.Elem
                   .map((s) => (
                     <Card key={s.id} className={cn('flex flex-col p-5', s.status === 'available' ? 'card-hover' : 'opacity-90')}>
                       <div className="flex items-start gap-3">
-                        <SoftwareIcon icon={s.icon} color={s.color} />
+                        <SoftwareIcon icon={s.icon} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
                             <h3 className="text-[15px] font-semibold leading-snug text-ink">{s.name}</h3>
@@ -758,7 +877,7 @@ export function CatalogPage({ params, navigate, settings }: PageProps): JSX.Elem
                               {s.status === 'available' ? 'Disponible' : 'À venir'}
                             </Badge>
                           </div>
-                          {s.tag ? <p className="mt-0.5 text-[11px] font-medium uppercase tracking-wider" style={{ color: s.color }}>{s.tag}</p> : null}
+                          {s.tag ? <p className="mt-0.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">{s.tag}</p> : null}
                         </div>
                       </div>
 

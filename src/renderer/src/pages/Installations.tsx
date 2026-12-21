@@ -284,7 +284,7 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                       className={cn('w-full rounded-xl border p-3 text-left transition', active ? 'border-accent/45 bg-accent/10' : 'border-transparent hover:border-linehi hover:bg-white/[0.03]')}
                     >
                       <div className="flex items-start gap-2.5">
-                        <SoftwareIcon icon={sw?.icon ?? 'boxes'} color={sw?.color ?? '#A1A1AA'} size="sm" />
+                        <SoftwareIcon icon={sw?.icon ?? 'boxes'} size="sm" />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-sm font-semibold text-ink">{i.softwareName}</span>
@@ -321,7 +321,7 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                       <button onClick={() => setMobileDetail(false)} className="mt-1 rounded-lg p-1.5 text-ink-muted hover:bg-white/5 hover:text-ink xl:hidden" aria-label="Retour à la liste">
                         <ChevronLeft size={18} />
                       </button>
-                      <SoftwareIcon icon={software?.icon ?? 'boxes'} color={software?.color ?? '#A1A1AA'} size="lg" />
+                      <SoftwareIcon icon={software?.icon ?? 'boxes'} size="lg" />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="text-lg font-bold text-ink">{current.softwareName}</h2>

@@ -15,18 +15,18 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-[#F4F4F5] text-on-accent shadow-[0_1px_2px_rgba(0,0,0,0.5)] hover:bg-white active:scale-[0.98]',
-  secondary: 'border border-linehi bg-cardhi text-ink-soft hover:border-white/20 hover:text-ink',
+  primary: 'bg-ink text-on-accent hover:bg-white active:scale-[0.98]',
+  secondary: 'border border-line bg-transparent text-ink-soft hover:border-linehi hover:bg-white/[0.04] hover:text-ink',
   ghost: 'text-ink-muted hover:bg-white/5 hover:text-ink',
-  outline: 'border border-linehi bg-transparent text-ink-soft hover:bg-white/5 hover:text-ink',
-  danger: 'border border-rose-500/30 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25',
-  success: 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+  outline: 'border border-line bg-transparent text-ink-soft hover:border-linehi hover:bg-white/[0.04] hover:text-ink',
+  danger: 'border border-rose-500/25 bg-rose-500/10 text-rose-200 hover:border-rose-500/40 hover:bg-rose-500/15',
+  success: 'border border-emerald-500/25 bg-emerald-500/10 text-emerald-200 hover:border-emerald-500/40 hover:bg-emerald-500/15'
 }
 
 const BUTTON_SIZES = {
   xs: 'h-7 gap-1.5 rounded-lg px-2.5 text-xs',
   sm: 'h-8.5 gap-1.5 rounded-lg px-3 text-xs',
-  md: 'h-10 gap-2 rounded-xl px-4 text-sm'
+  md: 'h-10 gap-2 rounded-lg px-4 text-sm'
 }
 
 export function Button({ variant = 'primary', size = 'md', loading, icon, className, children, disabled, type = 'button', ...rest }: ButtonProps): JSX.Element {
@@ -35,9 +35,9 @@ export function Button({ variant = 'primary', size = 'md', loading, icon, classN
       type={type}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex select-none items-center justify-center whitespace-nowrap font-semibold transition duration-150 focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-not-allowed disabled:opacity-50',
+        'inline-flex select-none items-center justify-center whitespace-nowrap font-semibold transition duration-150 focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50',
         BUTTON_VARIANTS[variant],
-        size === 'md' ? 'h-10 gap-2 rounded-xl px-4 text-sm' : BUTTON_SIZES[size],
+        BUTTON_SIZES[size],
         className
       )}
       {...rest}
@@ -50,7 +50,7 @@ export function Button({ variant = 'primary', size = 'md', loading, icon, classN
 
 // ---------- Badge ----------
 
-type BadgeTone = 'gray' | 'green' | 'red' | 'amber' | 'violet' | 'blue' | 'sky' | 'rose'
+type BadgeTone = 'gray' | 'green' | 'red' | 'amber' | 'violet' | 'blue' | 'sky'
 
 const BADGE_TONES: Record<BadgeTone, string> = {
   gray: 'border-linehi bg-white/5 text-ink-soft',
@@ -59,8 +59,7 @@ const BADGE_TONES: Record<BadgeTone, string> = {
   amber: 'border-amber-500/25 bg-amber-500/10 text-amber-300',
   violet: 'border-accent/35 bg-accent/15 text-accent-soft',
   blue: 'border-accent2/30 bg-accent2/10 text-ink-soft',
-  sky: 'border-accent2/30 bg-accent2/10 text-ink-soft',
-  rose: 'border-pink-500/30 bg-pink-500/10 text-pink-300'
+  sky: 'border-accent2/30 bg-accent2/10 text-ink-soft'
 }
 
 export function Badge({ tone = 'gray', children, className, dot }: { tone?: BadgeTone; children: React.ReactNode; className?: string; dot?: boolean }): JSX.Element {
@@ -71,8 +70,7 @@ export function Badge({ tone = 'gray', children, className, dot }: { tone?: Badg
     amber: 'bg-amber-400',
     violet: 'bg-accent-soft',
     blue: 'bg-accent2',
-    sky: 'bg-accent2',
-    rose: 'bg-pink-400'
+    sky: 'bg-accent2'
   }
   return (
     <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-5', BADGE_TONES[tone], className)}>
@@ -161,8 +159,8 @@ export function Toggle({
         <span className="block text-sm font-medium text-ink">{label}</span>
         {description ? <span className="mt-0.5 block text-xs leading-relaxed text-ink-muted">{description}</span> : null}
       </span>
-      <span className={cn('relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition', checked ? 'border-accent/60 bg-accent' : 'border-linehi bg-panel')}>
-        <span className={cn('absolute top-[2px] h-[18px] w-[18px] rounded-full shadow transition-all', checked ? 'left-[22px] bg-on-accent' : 'left-[3px] bg-white')} />
+      <span className={cn('relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition', checked ? 'border-ink/70 bg-ink' : 'border-linehi bg-panel')}>
+        <span className={cn('absolute top-[2px] h-[18px] w-[18px] rounded-full transition-all', checked ? 'left-[22px] bg-on-accent' : 'left-[3px] bg-zinc-400')} />
       </span>
     </button>
   )
@@ -170,18 +168,18 @@ export function Toggle({
 
 // ---------- Progress ----------
 
-export function ProgressBar({ value, tone = 'primary', className, height = 8 }: { value: number; tone?: 'primary' | 'green' | 'amber' | 'rose' | 'muted'; className?: string; height?: number }): JSX.Element {
+export function ProgressBar({ value, tone = 'primary', className, height = 6 }: { value: number; tone?: 'primary' | 'green' | 'amber' | 'rose' | 'muted'; className?: string; height?: number }): JSX.Element {
   const pct = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0))
   const tones: Record<string, string> = {
-    primary: 'from-accent to-accent2',
-    green: 'from-emerald-500 to-emerald-400',
-    amber: 'from-amber-500 to-amber-400',
-    rose: 'from-rose-500 to-rose-400',
-    muted: 'from-[#A1A1AA] to-[#71717A]'
+    primary: 'bg-zinc-200',
+    green: 'bg-emerald-400',
+    amber: 'bg-amber-400',
+    rose: 'bg-rose-400',
+    muted: 'bg-zinc-500'
   }
   return (
-    <div className={cn('w-full overflow-hidden rounded-full bg-white/[0.06]', className)} style={{ height }}>
-      <div className={cn('h-full rounded-full bg-gradient-to-r transition-all duration-500', tones[tone])} style={{ width: `${pct}%` }} />
+    <div className={cn('w-full overflow-hidden rounded-full bg-white/[0.07]', className)} style={{ height }}>
+      <div className={cn('h-full rounded-full transition-all duration-500', tones[tone])} style={{ width: `${pct}%` }} />
     </div>
   )
 }
@@ -192,8 +190,8 @@ export function Spinner({ size = 18, className }: { size?: number; className?: s
 
 export function EmptyState({ icon, title, description, action }: { icon?: React.ReactNode; title: string; description?: string; action?: React.ReactNode }): JSX.Element {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-linehi bg-panel/30 px-6 py-12 text-center">
-      {icon ? <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-linehi bg-card text-ink-muted">{icon}</div> : null}
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-linehi bg-panel/20 px-6 py-12 text-center">
+      {icon ? <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-card text-ink-muted">{icon}</div> : null}
       <h3 className="text-sm font-semibold text-ink">{title}</h3>
       {description ? <p className="mt-1.5 max-w-md text-xs leading-relaxed text-ink-muted">{description}</p> : null}
       {action ? <div className="mt-4">{action}</div> : null}
@@ -236,8 +234,8 @@ export function Modal({
   if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fadeIn" onClick={onClose} />
-      <div className={cn('relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-linehi bg-panel shadow-2xl animate-fadeIn', MODAL_SIZES[size])}>
+      <div className="absolute inset-0 bg-black/80 animate-fadeIn" onClick={onClose} />
+      <div className={cn('relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-xl border border-linehi bg-card shadow-2xl animate-fadeIn', MODAL_SIZES[size])}>
         <div className="flex items-start gap-3 border-b border-line px-5 py-4">
           {icon}
           <div className="min-w-0 flex-1">

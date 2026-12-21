@@ -121,7 +121,6 @@ export interface Software {
   status: SoftwareStatus
   installerId?: string
   icon: string
-  color: string
   tag?: string
 }
 
@@ -138,6 +137,8 @@ export interface ParamField {
   help?: string
   options?: { label: string; value: string }[]
   group?: 'general' | 'domain' | 'access' | 'database' | 'advanced'
+  /** Field only shown when this access mode is selected (installers with an access_mode field). */
+  accessOnly?: 'ip' | 'domain'
   validate?: string
   min?: number
   max?: number

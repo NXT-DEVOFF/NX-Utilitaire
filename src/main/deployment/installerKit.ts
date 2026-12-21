@@ -1,8 +1,15 @@
 import type { PreflightCheck, PreflightResult } from '../../shared/types'
 import type { InstallerContext, PlanStep } from '../../shared/interfaces/installer'
+import type { AccessResolution } from '../../shared/access'
 
 // Helpers shared by installer modules. All scripts are bash, idempotent where possible,
 // and read user values from NX_* environment variables only.
+
+export interface HostListener {
+  port: number
+  /** Process name reported by ss -p (empty when not available). */
+  process: string
+}
 
 export interface HostFacts {
   osId: string
@@ -13,6 +20,7 @@ export interface HostFacts {
   diskFreeMb: number
   init: string
   listeningPorts: number[]
+  listeners?: HostListener[]
 }
 
 const HOST_FACTS_SCRIPT = `
@@ -23,6 +31,7 @@ echo "@@MEM@@"; awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0
 echo "@@DISK@@"; df -P -k / 2>/dev/null | awk 'NR==2{print $4}' || echo 0
 echo "@@INIT@@"; ps -p 1 -o comm= 2>/dev/null || echo unknown
 echo "@@PORTS@@"; (ss -ltnH 2>/dev/null | awk '{print $4}' | sed 's/.*://' || true) | sort -un | tr '\\n' ' '
+echo "@@LISTENERS@@"; (ss -ltnpH 2>/dev/null | awk '{print $4"|"$6}' || true)
 echo "@@END@@"
 `
 
@@ -35,9 +44,22 @@ function seg(text: string, name: string): string {
 }
 
 export async function collectHost(ctx: InstallerContext): Promise<HostFacts> {
-  const res = await ctx.exec(HOST_FACTS_SCRIPT, { timeoutMs: 25000 })
+  // Administrator rights are required so that `ss -p` reports process names (needed to detect an existing Nginx).
+  const res = await ctx.exec(HOST_FACTS_SCRIPT, { sudo: true, timeoutMs: 25000 })
   const text = res.stdout
   const os = seg(text, 'OSID').split('|')
+  const listeners: HostListener[] = []
+  for (const line of seg(text, 'LISTENERS').split('\n')) {
+    const raw = line.trim()
+    if (!raw) continue
+    const sep = raw.indexOf('|')
+    const addr = sep >= 0 ? raw.slice(0, sep) : raw
+    const users = sep >= 0 ? raw.slice(sep + 1) : ''
+    const port = Number(addr.slice(addr.lastIndexOf(':') + 1))
+    if (!Number.isInteger(port) || port < 1 || port > 65535) continue
+    const process = /users:\(+"([^"]+)"/.exec(users)?.[1] ?? ''
+    if (!listeners.some((l) => l.port === port && l.process === process)) listeners.push({ port, process })
+  }
   return {
     osId: (os[0] ?? '').toLowerCase(),
     versionId: os[1] ?? '',
@@ -49,7 +71,8 @@ export async function collectHost(ctx: InstallerContext): Promise<HostFacts> {
     listeningPorts: seg(text, 'PORTS')
       .split(/\s+/)
       .map((p) => Number(p))
-      .filter((n) => Number.isInteger(n) && n > 0)
+      .filter((n) => Number.isInteger(n) && n > 0),
+    listeners
   }
 }
 
@@ -62,6 +85,8 @@ export interface HostRequirements {
   minDiskGb?: number
   systemd?: boolean
   freePorts?: number[]
+  /** Web ports (80/443) that can be reused when Nginx itself is already listening on them. */
+  reusableNginxPorts?: number[]
 }
 
 const DISTRO_NAMES: Record<string, string> = {
@@ -132,10 +157,16 @@ export function evaluateHost(facts: HostFacts, req: HostRequirements): Preflight
   }
 
   for (const port of req.freePorts ?? []) {
-    if (facts.listeningPorts.includes(port)) {
-      checks.push({ label: `Port ${port}`, status: 'error', detail: `Le port ${port} est déjà utilisé sur ce VPS. Libérez-le ou choisissez un autre port.` })
-    } else {
+    if (!facts.listeningPorts.includes(port)) {
       checks.push({ label: `Port ${port}`, status: 'ok', detail: 'Disponible' })
+      continue
+    }
+    const portListeners = (facts.listeners ?? []).filter((l) => l.port === port)
+    const nginxOnly = req.reusableNginxPorts?.includes(port) && portListeners.length > 0 && portListeners.every((l) => /nginx/i.test(l.process))
+    if (nginxOnly) {
+      checks.push({ label: `Port ${port}`, status: 'ok', detail: 'Nginx déjà en écoute : le site est ajouté comme virtual host.' })
+    } else {
+      checks.push({ label: `Port ${port}`, status: 'error', detail: `Le port ${port} est déjà utilisé sur ce VPS. Libérez-le ou choisissez un autre port.` })
     }
   }
   return checks
@@ -239,8 +270,11 @@ export function certbotStep(id: string, title: string): PlanStep {
   if command -v apt-get >/dev/null 2>&1; then
     apt-get update -y
     apt-get install -y certbot python3-certbot-nginx
-  else
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y epel-release || true
     dnf install -y certbot python3-certbot-nginx
+  else
+    echo "Distribution non prise en charge : Certbot (apt ou dnf) est requis." >&2; exit 1
   fi
 fi
 certbot --nginx -d "$NX_DOMAIN" --non-interactive --agree-tos -m "$NX_SSL_EMAIL" --redirect
@@ -248,6 +282,153 @@ certbot certificates --cert-name "$NX_DOMAIN" | sed -n '1,12p'
 `,
     verify: `test -d "/etc/letsencrypt/live/$NX_DOMAIN" && openssl x509 -in "/etc/letsencrypt/live/$NX_DOMAIN/fullchain.pem" -noout -subject -dates`
   }
+}
+
+// ---------- Web access: Nginx reverse proxy + domain steps ----------
+
+export interface NginxProxyOptions {
+  /** Short site identifier: /etc/nginx/sites-available/<slug>.conf (for example nx-grafana). */
+  slug: string
+  /** Upstream URL, constant shell variables allowed (for example http://127.0.0.1:$NX_PORT). */
+  upstream: string
+  /** Upstream speaks HTTPS with a self-signed certificate (for example Portainer on 9443). */
+  selfSignedUpstream?: boolean
+  /** Maximum request body size (default 64m). */
+  clientMaxBodySize?: string
+}
+
+/** Installs Nginx if needed and adds a virtual host proxying the domain to the local service. */
+export function nginxProxyStep(opts: NginxProxyOptions): PlanStep {
+  const file = `${opts.slug}.conf`
+  const connVar = `nx_${opts.slug.replace(/[^a-zA-Z0-9]/g, '_')}_connection_upgrade`
+  const sslLines = opts.selfSignedUpstream ? '        proxy_ssl_verify off;\n        proxy_ssl_server_name on;\n' : ''
+  return {
+    id: 'proxy',
+    title: 'Installation de Nginx et configuration du sous-domaine (proxy inverse)',
+    description: 'Virtual host Nginx (ports 80/443) vers le service local ; HTTPS Let’s Encrypt ajouté à l’étape suivante si activé',
+    script: `if ! command -v nginx >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y
+    apt-get install -y nginx curl ca-certificates openssl
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y nginx curl ca-certificates openssl
+  else
+    echo "Distribution non prise en charge : Nginx (apt ou dnf) est requis." >&2; exit 1
+  fi
+fi
+systemctl enable --now nginx
+CONF=/etc/nginx/conf.d/${file}
+if [ -d /etc/nginx/sites-available ]; then CONF=/etc/nginx/sites-available/${file}; fi
+cat > "$CONF" <<NXNGINX
+map \\$http_upgrade \\$${connVar} {
+    default upgrade;
+    ''      close;
+}
+server {
+    listen 80;
+    listen [::]:80;
+    server_name \${NX_DOMAIN};
+    client_max_body_size ${opts.clientMaxBodySize ?? '64m'};
+
+    location / {
+        proxy_pass ${opts.upstream};
+        proxy_http_version 1.1;
+        proxy_set_header Host \\$host;
+        proxy_set_header X-Real-IP \\$remote_addr;
+        proxy_set_header X-Forwarded-For \\$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \\$scheme;
+        proxy_set_header Upgrade \\$http_upgrade;
+        proxy_set_header Connection \\$${connVar};
+${sslLines}        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+NXNGINX
+if [ -d /etc/nginx/sites-enabled ]; then ln -sf "$CONF" /etc/nginx/sites-enabled/${file}; fi
+nginx -t
+systemctl reload nginx
+echo "Nginx configuré pour $NX_DOMAIN."
+`,
+    verify: `nginx -t 2>&1 | grep successful >/dev/null && systemctl is-active --quiet nginx && test -s /etc/nginx/sites-enabled/${file} && echo "Nginx opérationnel"`
+  }
+}
+
+/** Removes the Nginx virtual host created by nginxProxyStep. */
+export function nginxProxyUninstallStep(slug: string): PlanStep {
+  const file = `${slug}.conf`
+  return {
+    id: 'uninstall-nginx',
+    title: 'Suppression de la configuration Nginx',
+    script: `rm -f /etc/nginx/sites-enabled/${file} /etc/nginx/sites-available/${file} /etc/nginx/conf.d/${file}
+if command -v nginx >/dev/null 2>&1; then
+  nginx -t && systemctl reload nginx || true
+fi
+echo "Configuration Nginx supprimée."
+`
+  }
+}
+
+/** Final check of the access through the domain (local probe with --resolve / Host header). */
+export function domainAccessStep(opts: { domain: string; ssl: boolean; allowed?: string; path?: string; title?: string }): PlanStep {
+  const allowed = opts.allowed ?? '200|301|302|303|307|308'
+  const path = opts.path && /^\/[A-Za-z0-9/_.-]*$/.test(opts.path) ? opts.path : '/'
+  const urlExpr = opts.ssl
+    ? `--resolve "${opts.domain}:443:127.0.0.1" "https://${opts.domain}${path}"`
+    : `-H "Host: ${opts.domain}" "http://127.0.0.1${path}"`
+  return {
+    id: 'web',
+    title: opts.title ?? `Vérification de l’accès par le domaine (${opts.ssl ? 'HTTPS' : 'HTTP'})`,
+    description: 'La requête vise Nginx local (127.0.0.1) avec le nom de domaine : elle ne dépend pas de la boucle DNS publique.',
+    script: `systemctl is-active --quiet nginx
+${httpCodeSnippet(urlExpr, allowed, 20, 2)}echo "Accès par le domaine opérationnel (${opts.ssl ? 'https' : 'http'}://${opts.domain}${path})."
+`,
+    verify: 'echo "Accès par le domaine vérifié"'
+  }
+}
+
+/** True when the service is exposed through Nginx for a domain. */
+export function isDomainAccess(access: AccessResolution): boolean {
+  return access.mode === 'domain' && access.domain !== ''
+}
+
+/** Nginx reverse proxy + optional Let's Encrypt certificate + domain access probe (empty in IP mode). */
+export function domainProxySteps(
+  access: AccessResolution,
+  opts: NginxProxyOptions & { allowed?: string; path?: string }
+): PlanStep[] {
+  if (!isDomainAccess(access)) return []
+  const { allowed, path, ...nginxOpts } = opts
+  const steps: PlanStep[] = [nginxProxyStep(nginxOpts)]
+  if (access.ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))
+  steps.push(
+    domainAccessStep({
+      domain: access.domain,
+      ssl: access.ssl,
+      ...(allowed ? { allowed } : {}),
+      ...(path ? { path } : {})
+    })
+  )
+  return steps
+}
+
+/** Nginx virtual host removal for uninstall (empty in IP mode). */
+export function domainProxyUninstallSteps(access: AccessResolution, slug: string): PlanStep[] {
+  return isDomainAccess(access) ? [nginxProxyUninstallStep(slug)] : []
+}
+
+/** Ports required by preflight: service ports, plus 80/443 in domain mode (reusable when Nginx already listens). */
+export function accessHostPorts(
+  access: AccessResolution,
+  servicePorts: number[]
+): { freePorts: number[]; reusableNginxPorts?: number[] } {
+  const freePorts = [...servicePorts]
+  if (access.mode === 'domain') {
+    freePorts.push(80)
+    if (access.ssl) freePorts.push(443)
+    return { freePorts: Array.from(new Set(freePorts)), reusableNginxPorts: access.ssl ? [80, 443] : [80] }
+  }
+  return { freePorts: Array.from(new Set(freePorts)) }
 }
 
 export function composeUninstallStep(dir: string): PlanStep {

@@ -1,19 +1,28 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import {
+  accessHostPorts,
   check,
   collectHost,
   composeDeployScript,
   composeUninstallStep,
   dockerInstallStep,
+  domainProxySteps,
+  domainProxyUninstallSteps,
   evaluateHost,
   makePreflight
 } from '../../src/main/deployment/installerKit'
+import { accessModeField, accessUnits, accessUrl, domainAccessCheck, domainField, domainProbeCapture, resolveAccess, sslEmailField, sslField } from '../../src/shared/access'
 import { validatePort } from '../../src/shared/validators'
 
 const DIR = '/opt/gitea'
+const HTTP_OK = '200|301|302|303|307|308'
 
 const fields: ParamField[] = [
+  accessModeField('ip', 'Accès direct par IP et port web, ou par un sous-domaine derrière Nginx (HTTPS Let’s Encrypt facultatif).'),
+  domainField('git.mondomaine.fr', 'Requis en mode sous-domaine : Nginx relaie le domaine vers Gitea (127.0.0.1:port web) ; l’URL racine de Gitea est configurée pour ce domaine.'),
+  sslField('true'),
+  sslEmailField(),
   {
     key: 'http_port',
     label: 'Port web de Gitea',
@@ -21,7 +30,8 @@ const fields: ParamField[] = [
     default: '3000',
     min: 1,
     max: 65535,
-    group: 'general'
+    group: 'general',
+    help: 'En mode sous-domaine, le port web n’est publié que sur 127.0.0.1 pour Nginx.'
   },
   {
     key: 'ssh_port',
@@ -44,8 +54,9 @@ const COMPOSE = `services:
     environment:
       USER_UID: "1000"
       USER_GID: "1000"
+      GITEA__server__ROOT_URL: "\${NX_ROOT_URL}"
     ports:
-      - "\${NX_HTTP_PORT}:3000"
+      - "\${NX_HTTP_BIND_IP}:\${NX_HTTP_PORT}:3000"
       - "\${NX_SSH_PORT}:22"
     volumes:
       - ./data:/data`
@@ -72,6 +83,8 @@ export const giteaInstaller: InstallerModule = {
     const httpPort = Number(p.http_port || '3000')
     const sshPort = Number(p.ssh_port || '2222')
     const errs = [validatePort(httpPort), validatePort(sshPort)].filter(Boolean) as string[]
+    const access = resolveAccess(p, 'ip')
+    const { freePorts, reusableNginxPorts } = accessHostPorts(access, errs.length ? [] : [httpPort, sshPort])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian', 'almalinux', 'rocky', 'fedora'],
       archs: ['x86_64', 'aarch64'],
@@ -79,12 +92,14 @@ export const giteaInstaller: InstallerModule = {
       recRamMb: 1024,
       minDiskGb: 2,
       systemd: true,
-      freePorts: errs.length ? [] : [httpPort, sshPort]
+      freePorts,
+      ...(reusableNginxPorts ? { reusableNginxPorts } : {})
     })
     if (errs.length) checks.push(check('Ports', false, errs[0]))
     else if (httpPort === sshPort) checks.push(check('Ports', false, 'Les ports web et SSH Git doivent être différents.'))
     else if (sshPort === 22) checks.push(check('Port SSH Git', false, 'Le port 22 est réservé au SSH d’administration du VPS : choisissez un autre port (exemple : 2222).'))
     else checks.push(check('Ports choisis', true, `Web ${httpPort}, SSH Git ${sshPort}`))
+    for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine', false, e))
     return makePreflight(checks)
   },
 
@@ -96,6 +111,9 @@ export const giteaInstaller: InstallerModule = {
     if (e1) throw new Error(e1)
     if (httpPort === sshPort) throw new Error('Les ports web et SSH Git doivent être différents.')
     if (sshPort === 22) throw new Error('Le port 22 est réservé au SSH d’administration du VPS : choisissez un autre port SSH Git (exemple : 2222).')
+    const access = resolveAccess(p, 'ip')
+    if (access.errors.length) throw new Error(access.errors[0])
+    const rootUrl = accessUrl(access, { host: ctx.vps.host, port: httpPort })
 
     const steps: PlanStep[] = [
       dockerInstallStep(),
@@ -103,9 +121,7 @@ export const giteaInstaller: InstallerModule = {
         id: 'datadir',
         title: 'Préparation du répertoire de données Gitea',
         description: 'Le volume /data doit appartenir à l’UID/GID 1000 utilisé par l’image officielle (USER_UID / USER_GID)',
-        script: `mkdir -p '${DIR}/data'
-chown -R 1000:1000 '${DIR}/data'
-`,
+        script: `mkdir -p '${DIR}/data'\nchown -R 1000:1000 '${DIR}/data'\n`,
         verify: `[ -d '${DIR}/data' ] && stat -c 'propriétaire %u:%g' '${DIR}/data'`
       },
       {
@@ -115,8 +131,9 @@ chown -R 1000:1000 '${DIR}/data'
         script: composeDeployScript({
           dir: DIR,
           composeYaml: COMPOSE,
-          envLines: ['NX_HTTP_PORT=$NX_HTTP_PORT', 'NX_SSH_PORT=$NX_SSH_PORT']
+          envLines: ['NX_HTTP_PORT=$NX_HTTP_PORT', 'NX_SSH_PORT=$NX_SSH_PORT', 'NX_HTTP_BIND_IP=$NX_HTTP_BIND_IP', 'NX_ROOT_URL=$NX_ROOT_URL']
         }),
+        env: { NX_HTTP_BIND_IP: access.mode === 'domain' ? '127.0.0.1' : '0.0.0.0', NX_ROOT_URL: rootUrl },
         verify: `docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --format '{{.Name}} {{.State}}'`
       },
       {
@@ -139,22 +156,26 @@ echo "Gitea opérationnel (web $NX_HTTP_PORT, SSH Git $NX_SSH_PORT)."
         verify: 'echo "Gitea opérationnel"'
       }
     ]
+    steps.push(...domainProxySteps(access, { slug: 'nx-gitea', upstream: 'http://127.0.0.1:$NX_HTTP_PORT', clientMaxBodySize: '1024m', allowed: HTTP_OK }))
 
+    const url = accessUrl(access, { host: ctx.vps.host, port: httpPort })
     return {
       steps,
       meta: {
-        units: ['docker'],
+        units: accessUnits(access, ['docker']),
         composeDir: DIR,
         supportsUpdate: false,
         uninstallable: true,
         result: {
-          url: `http://${ctx.vps.host}:${httpPort}`,
-          adminUrl: `http://${ctx.vps.host}:${httpPort}`,
+          url,
+          adminUrl: url,
           version: 'latest',
           notes: [
-            `Ouvrez http://${ctx.vps.host}:${httpPort} et cliquez sur « Installer Gitea » : la base SQLite (base de données intégrée) et le fichier app.ini sont créés dans ${DIR}/data. Choisissez ensuite le compte administrateur.`,
+            `Ouvrez ${url} et cliquez sur « Installer Gitea » : la base SQLite (base de données intégrée) et le fichier app.ini sont créés dans ${DIR}/data. Choisissez ensuite le compte administrateur.`,
             `SSH Git : port ${sshPort} (le port 22 du VPS reste réservé à l’administration SSH).`,
-            'Pour HTTPS : placez un reverse proxy (Caddy, Traefik, Nginx Proxy Manager) devant http://127.0.0.1:' + httpPort + '.',
+            access.mode === 'domain'
+              ? `Accès par le domaine ${access.domain}${access.ssl ? ' avec HTTPS Let’s Encrypt.' : ' en HTTP.'} Nginx relaie vers 127.0.0.1:${httpPort} (le port web n’est plus publié que sur 127.0.0.1).`
+              : 'Accès direct par IP et port. Pour un accès HTTPS par sous-domaine, choisissez le mode « Sous-domaine ou domaine ».',
             `Données persistantes : ${DIR}/data (dépôts, configuration, base SQLite).`
           ]
         }
@@ -169,8 +190,10 @@ echo "Gitea opérationnel (web $NX_HTTP_PORT, SSH Git $NX_SSH_PORT)."
     }
     const httpPort = safePort(ctx.params.http_port, 3000)
     const sshPort = safePort(ctx.params.ssh_port, 2222)
+    const access = resolveAccess(ctx.params, 'ip')
+    const webOut = domainProbeCapture(access, '/')
     const res = await ctx.exec(
-      `echo "RUNNING=$(docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --status running -q 2>/dev/null | wc -l)"; echo "HCODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${httpPort}/api/healthz || true)"; echo "HTTP=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${httpPort}/ || true)"; echo "VER=$(docker exec nx-gitea gitea --version 2>/dev/null | head -n1 || true)"; echo "SSH=$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -c ":${sshPort}$" || true)"`
+      `echo "RUNNING=$(docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --status running -q 2>/dev/null | wc -l)"; echo "HCODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${httpPort}/api/healthz || true)"; echo "HTTP=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${httpPort}/ || true)"; echo "VER=$(docker exec nx-gitea gitea --version 2>/dev/null | head -n1 || true)"; echo "SSH=$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -c ":${sshPort}$" || true)"${webOut}`
     )
     const vals: Record<string, string> = {}
     for (const line of res.stdout.split('\n')) {
@@ -187,24 +210,29 @@ echo "Gitea opérationnel (web $NX_HTTP_PORT, SSH Git $NX_SSH_PORT)."
       { label: `Interface web (port ${httpPort})`, status: httpOk ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.HTTP}` },
       { label: `Port SSH Git ${sshPort} en écoute`, status: Number(vals.SSH) > 0 ? ('ok' as const) : ('error' as const) }
     ]
+    const domainCheck = domainAccessCheck(access, vals.WEB, HTTP_OK)
+    if (domainCheck) checks.push(domainCheck)
     return { ok: checks.every((c) => c.status === 'ok'), checks, version: version ?? ctx.version }
   },
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
     const httpPort = ctx.params.http_port || '3000'
     const sshPort = ctx.params.ssh_port || '2222'
+    const access = resolveAccess(ctx.params, 'ip')
+    const url = accessUrl(access, { host: ctx.vps.host, port: httpPort })
     return {
-      url: `http://${ctx.vps.host}:${httpPort}`,
-      adminUrl: `http://${ctx.vps.host}:${httpPort}`,
+      url,
+      adminUrl: url,
       version: verify?.version ?? 'latest',
       notes: [
-        `Ouvrez http://${ctx.vps.host}:${httpPort} puis cliquez sur « Installer Gitea » pour créer la base SQLite et votre compte administrateur.`,
+        `Ouvrez ${url} puis cliquez sur « Installer Gitea » pour créer la base SQLite et votre compte administrateur.`,
         `SSH Git : port ${sshPort}.`
       ]
     }
   },
 
-  async uninstall() {
-    return [composeUninstallStep(DIR)]
+  async uninstall(ctx: InstallerContext) {
+    const access = resolveAccess(ctx.params, 'ip')
+    return [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-gitea')]
   }
 }

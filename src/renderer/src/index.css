@@ -16,7 +16,7 @@
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
   ::selection {
-    background: rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.16);
   }
   * {
     scrollbar-width: thin;
@@ -43,23 +43,27 @@
   textarea {
     outline: none;
   }
+  :focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.4);
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
   .input-base {
-    @apply w-full rounded-xl border border-line bg-panel/80 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-faint transition focus:border-accent/70 focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply w-full rounded-lg border border-line bg-panel px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-faint transition focus:border-accent/60 focus:ring-2 focus:ring-accent/15 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .label-base {
     @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-ink-muted;
   }
   .card {
-    @apply rounded-2xl border border-line bg-card shadow-card;
+    @apply rounded-xl border border-line bg-card;
   }
   .card-hover {
-    @apply transition duration-200 hover:border-linehi hover:bg-cardhi/70;
+    @apply transition duration-150 hover:border-linehi hover:bg-cardhi;
   }
   .glass {
-    @apply border border-line bg-panel/70 backdrop-blur;
+    @apply border border-line bg-panel;
   }
   .mono {
     @apply font-mono;

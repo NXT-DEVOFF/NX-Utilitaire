@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import {
   Activity,
   ArrowRight,
@@ -21,17 +20,11 @@ import {
 } from 'lucide-react'
 import { Badge, Button, Card, EmptyState, PageHeader, ProgressBar, Spinner } from '../components/ui'
 import { SoftwareIcon } from '../components/SoftwareIcon'
+import ResourceChart, { type ResourcePoint } from '../components/ResourceChart'
 import { cn, formatTime, timeAgo } from '../lib/utils'
 import type { PageProps } from '../lib/nav'
 import type { DashboardData, VpsMetrics } from '@shared/types'
 import { SOFTWARE_BY_ID } from '@shared/catalog'
-
-interface HistoryPoint {
-  t: string
-  cpu: number
-  ram: number
-  disk: number
-}
 
 function aggregate(metrics: VpsMetrics[]): { cpu: number; ram: number; disk: number; ramUsed: number; ramTotal: number; diskUsed: number; diskTotal: number; count: number } {
   const online = metrics.filter((m) => m.online)
@@ -102,19 +95,21 @@ function ResourceCard({ label, value, detail, icon, tone }: { label: string; val
 export function Dashboard({ navigate }: PageProps): JSX.Element {
   const [data, setData] = useState<DashboardData | null>(null)
   const [metrics, setMetrics] = useState<VpsMetrics[]>([])
-  const [history, setHistory] = useState<HistoryPoint[]>([])
+  const [history, setHistory] = useState<ResourcePoint[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const polling = useRef(false)
   const mounted = useRef(true)
-  const historyRef = useRef<HistoryPoint[]>([])
+  const historyRef = useRef<ResourcePoint[]>([])
 
   const pushHistory = useCallback((ms: VpsMetrics[]) => {
     const agg = aggregate(ms)
     if (agg.count === 0) return
-    const point: HistoryPoint = { t: formatTime(Date.now()), cpu: agg.cpu, ram: agg.ram, disk: agg.disk }
-    historyRef.current = [...historyRef.current.slice(-39), point]
+    const point: ResourcePoint = { t: formatTime(Date.now()), cpu: agg.cpu, ram: agg.ram, disk: agg.disk }
+    const last = historyRef.current[historyRef.current.length - 1]
+    // Several loads can happen in the same second (initial load, events, manual refresh): keep one sample per second.
+    historyRef.current = last && last.t === point.t ? [...historyRef.current.slice(0, -1), point] : [...historyRef.current.slice(-39), point]
     setHistory(historyRef.current)
   }, [])
 
@@ -230,7 +225,7 @@ export function Dashboard({ navigate }: PageProps): JSX.Element {
 
       {/* Chart + live VPS */}
       <div className="mt-4 grid gap-4 xl:grid-cols-3">
-        <Card className="p-5 xl:col-span-2">
+        <Card className="min-w-0 p-5 xl:col-span-2">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-ink">Ressources en temps réel</h2>
@@ -252,41 +247,13 @@ export function Dashboard({ navigate }: PageProps): JSX.Element {
               />
             </div>
           ) : (
-            <div className="h-[240px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={history} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="gCpu" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#FAFAFA" stopOpacity={0.26} />
-                      <stop offset="100%" stopColor="#FAFAFA" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="gRam" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#A1A1AA" stopOpacity={0.22} />
-                      <stop offset="100%" stopColor="#A1A1AA" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="gDisk" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#34D399" stopOpacity={0.25} />
-                      <stop offset="100%" stopColor="#34D399" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
-                  <XAxis dataKey="t" tick={{ fill: '#98989F', fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={40} />
-                  <YAxis domain={[0, 100]} tick={{ fill: '#98989F', fontSize: 10 }} tickLine={false} axisLine={false} width={44} tickFormatter={(v) => `${v}%`} />
-                  <Tooltip
-                    contentStyle={{ background: '#161618', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, fontSize: 12, color: '#FAFAFA' }}
-                    labelStyle={{ color: '#98989F' }}
-                    formatter={(value: number | string, name: string) => [`${value}%`, name === 'cpu' ? 'CPU' : name === 'ram' ? 'RAM' : 'Disque']}
-                  />
-                  <Area type="monotone" dataKey="disk" stroke="#34D399" strokeWidth={1.5} fill="url(#gDisk)" isAnimationActive={false} />
-                  <Area type="monotone" dataKey="ram" stroke="#A1A1AA" strokeWidth={1.5} fill="url(#gRam)" isAnimationActive={false} />
-                  <Area type="monotone" dataKey="cpu" stroke="#FAFAFA" strokeWidth={2} fill="url(#gCpu)" isAnimationActive={false} />
-                </AreaChart>
-              </ResponsiveContainer>
+            <div className="h-[240px] w-full min-w-0">
+              <ResourceChart data={history} />
             </div>
           )}
         </Card>
 
-        <Card className="flex flex-col p-5">
+        <Card className="flex min-w-0 flex-col p-5">
           <div className="mb-3 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-ink">VPS connectés</h2>
@@ -389,7 +356,7 @@ export function Dashboard({ navigate }: PageProps): JSX.Element {
                 const sw = SOFTWARE_BY_ID[item.softwareId]
                 return (
                   <div key={item.softwareId} className="flex items-center gap-3 rounded-xl border border-line bg-panel/40 px-3 py-2.5">
-                    <SoftwareIcon icon={sw?.icon ?? 'boxes'} color={sw?.color ?? '#A1A1AA'} size="sm" />
+                    <SoftwareIcon icon={sw?.icon ?? 'boxes'} size="sm" />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-soft">{item.name}</span>
                     <Badge tone="violet">{item.count}</Badge>
                   </div>

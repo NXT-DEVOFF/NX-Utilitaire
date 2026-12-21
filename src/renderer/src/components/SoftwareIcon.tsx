@@ -46,15 +46,13 @@ const ICONS: Record<string, LucideIcon> = {
   boxes: Boxes
 }
 
-export function SoftwareIcon({ icon, color, size = 'md' }: { icon: string; color: string; size?: 'sm' | 'md' | 'lg' }): JSX.Element {
+// Monochrome tiles keep the black theme sober.
+export function SoftwareIcon({ icon, size = 'md' }: { icon: string; size?: 'sm' | 'md' | 'lg' }): JSX.Element {
   const Icon = ICONS[icon] ?? Boxes
-  const dims = size === 'sm' ? 'h-8 w-8 rounded-lg' : size === 'lg' ? 'h-14 w-14 rounded-2xl' : 'h-11 w-11 rounded-xl'
+  const dims = size === 'sm' ? 'h-8 w-8 rounded-lg' : size === 'lg' ? 'h-14 w-14 rounded-lg' : 'h-11 w-11 rounded-lg'
   const iconSize = size === 'sm' ? 15 : size === 'lg' ? 26 : 20
   return (
-    <div
-      className={`flex shrink-0 items-center justify-center border ${dims}`}
-      style={{ backgroundColor: `${color}1F`, borderColor: `${color}40`, color }}
-    >
+    <div className={`flex shrink-0 items-center justify-center border border-line bg-white/[0.04] text-ink-soft ${dims}`}>
       <Icon size={iconSize} />
     </div>
   )

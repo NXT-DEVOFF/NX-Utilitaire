@@ -175,7 +175,7 @@ export function ServicesPage({ navigate }: PageProps): JSX.Element {
               <Card key={s.installationId} className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex min-w-0 items-start gap-3">
-                    <SoftwareIcon icon={sw?.icon ?? 'boxes'} color={sw?.color ?? '#A1A1AA'} />
+                    <SoftwareIcon icon={sw?.icon ?? 'boxes'} />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-[15px] font-semibold text-ink">{s.softwareName}</h3>

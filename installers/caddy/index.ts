@@ -1,6 +1,7 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import { check, collectHost, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessMode, accessModeField, domainField, sslEmailField, urlHost } from '../../src/shared/access'
 import { validateDomain, validateEmail, validatePort } from '../../src/shared/validators'
 
 const TARGET_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}$/
@@ -33,31 +34,25 @@ const fields: ParamField[] = [
     placeholder: '127.0.0.1:3000',
     help: 'Requis en mode proxy inverse. Exemple : 127.0.0.1:3000 pour une application locale.'
   },
+  accessModeField(
+    'ip',
+    'Sans domaine, Caddy sert le site en HTTP sur le port choisi. Avec un sous-domaine pointé vers le VPS, Caddy obtient et renouvelle automatiquement le certificat HTTPS (ports 80 et 443 requis).'
+  ),
+  domainField('caddy.mondomaine.fr', 'Requis en mode sous-domaine : Caddy sert le site pour ce domaine avec HTTPS automatique (Let’s Encrypt).'),
   {
-    key: 'domain',
-    label: 'Domaine',
-    type: 'domain',
-    group: 'domain',
-    placeholder: 'caddy.mondomaine.fr',
-    help: 'Facultatif. Avec un domaine pointé vers le VPS, Caddy obtient et renouvelle automatiquement le certificat HTTPS (ports 80 et 443 requis). Sans domaine, Caddy sert le site en HTTP sur le port choisi.'
-  },
-  {
-    key: 'ssl_email',
-    label: 'E-mail ACME (Let’s Encrypt)',
-    type: 'email',
-    group: 'domain',
-    placeholder: 'admin@mondomaine.fr',
+    ...sslEmailField(),
     help: 'Facultatif, recommandé avec un domaine (avis d’expiration du certificat).'
   },
   {
     key: 'port',
-    label: 'Port HTTP sans domaine',
+    label: 'Port HTTP (mode adresse IP)',
     type: 'number',
     default: '80',
     min: 1,
     max: 65535,
     group: 'general',
-    help: 'Utilisé uniquement lorsque aucun domaine n’est renseigné (exemple : 8080).'
+    accessOnly: 'ip',
+    help: 'Utilisé uniquement lorsque le mode d’accès est « Adresse IP » (exemple : 8080).'
   }
 ]
 
@@ -82,8 +77,9 @@ export const caddyInstaller: InstallerModule = {
     const p = ctx.params
     const port = Number(p.port || '80')
     const portErr = validatePort(port)
-    const domain = (p.domain ?? '').trim()
-    const ports = domain ? [80, 443] : portErr ? [] : [port]
+    const mode = accessMode(p, 'ip')
+    const rawDomain = (p.domain ?? '').trim()
+    const ports = mode === 'domain' ? [80, 443] : portErr ? [] : [port]
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
       versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
@@ -93,11 +89,13 @@ export const caddyInstaller: InstallerModule = {
       systemd: true,
       freePorts: ports
     })
-    if (!domain && portErr) checks.push(check('Port', false, portErr))
-    if (domain) {
-      const e = validateDomain(domain)
-      checks.push(check('Domaine', !e, e ?? domain))
-    }
+    if (mode === 'domain') {
+      if (!rawDomain) checks.push(check('Domaine', false, 'Un domaine est requis pour un accès par sous-domaine ou domaine (ou choisissez l’accès par adresse IP).'))
+      else {
+        const e = validateDomain(rawDomain)
+        checks.push(check('Domaine', !e, e ?? rawDomain))
+      }
+    } else if (portErr) checks.push(check('Port', false, portErr))
     if (p.ssl_email) {
       const e = validateEmail(p.ssl_email)
       checks.push(check('E-mail ACME', !e, e ?? p.ssl_email))
@@ -111,26 +109,29 @@ export const caddyInstaller: InstallerModule = {
 
   generatePlan(ctx: InstallerContext): PlanResult {
     const p = ctx.params
-    const mode = p.site_mode === 'proxy' ? 'proxy' : 'static'
+    const siteMode = p.site_mode === 'proxy' ? 'proxy' : 'static'
     const target = (p.proxy_target ?? '').trim()
-    if (mode === 'proxy' && !validTarget(target)) throw new Error('Cible du proxy inverse invalide (format hôte:port, exemple 127.0.0.1:3000).')
-    const domain = (p.domain ?? '').trim()
-    if (domain) {
-      const e = validateDomain(domain)
+    if (siteMode === 'proxy' && !validTarget(target)) throw new Error('Cible du proxy inverse invalide (format hôte:port, exemple 127.0.0.1:3000).')
+    const mode = accessMode(p, 'ip')
+    const rawDomain = (p.domain ?? '').trim()
+    let domain = ''
+    if (mode === 'domain') {
+      if (!rawDomain) throw new Error('Un domaine est requis pour un accès par sous-domaine ou domaine (ou choisissez l’accès par adresse IP).')
+      const e = validateDomain(rawDomain)
       if (e) throw new Error(e)
+      domain = rawDomain
     }
-    const email = (p.ssl_email ?? '').trim()
+    const email = domain ? (p.ssl_email ?? '').trim() : ''
     if (email) {
       const e = validateEmail(email)
       if (e) throw new Error(e)
     }
     const port = Number(p.port || '80')
-    if (!domain) {
+    if (mode === 'ip') {
       const e = validatePort(port)
       if (e) throw new Error(e)
     }
-    const scheme = domain ? 'https' : 'http'
-    const url = domain ? `https://${domain}` : `http://${ctx.vps.host}:${port}`
+    const url = domain ? `https://${domain}` : `http://${urlHost(ctx.vps.host)}:${port}`
 
     const steps: PlanStep[] = [
       {
@@ -153,6 +154,7 @@ echo "Caddy installé."
         id: 'configure',
         title: 'Configuration du Caddyfile et du site',
         description: 'Site statique de démonstration ou proxy inverse, HTTPS automatique si un domaine est renseigné',
+        env: { NX_DOMAIN: domain },
         script: `mkdir -p /srv/nxcaddy
 cat > /srv/nxcaddy/index.html <<'NXHTML'
 <!doctype html>
@@ -186,6 +188,7 @@ echo "Caddyfile appliqué."
       {
         id: 'verify',
         title: 'Vérification du service et de l’accès web',
+        env: { NX_DOMAIN: domain },
         script: `systemctl is-active --quiet caddy
 if [ -n "$NX_DOMAIN" ]; then
   URL_ARGS=(-k --resolve "$NX_DOMAIN:443:127.0.0.1" "https://$NX_DOMAIN/")
@@ -219,7 +222,7 @@ echo "Caddy répond (HTTP 200)."
             domain
               ? `Caddy sert le site pour ${domain} avec HTTPS automatique (certificat Let’s Encrypt obtenu et renouvelé par Caddy).`
               : `Caddy sert le site en HTTP sur le port ${port} (aucun domaine renseigné, pas de certificat).`,
-            mode === 'proxy' ? `Proxy inverse vers ${target}.` : 'Site statique : page d’accueil dans /srv/nxcaddy/index.html.',
+            siteMode === 'proxy' ? `Proxy inverse vers ${target}.` : 'Site statique : page d’accueil dans /srv/nxcaddy/index.html.',
             'Configuration : /etc/caddy/Caddyfile. Données et certificats : /var/lib/caddy.',
             'Le pare-feu du VPS n’a pas été modifié.'
           ]
@@ -230,7 +233,7 @@ echo "Caddy répond (HTTP 200)."
 
   async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
     const rawDomain = (ctx.params.domain ?? '').trim()
-    const domain = rawDomain && !validateDomain(rawDomain) ? rawDomain : ''
+    const domain = accessMode(ctx.params, 'ip') === 'domain' && rawDomain && !validateDomain(rawDomain) ? rawDomain : ''
     const portNum = Number(ctx.params.port || '80')
     const port = Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : 80
     const curlArgs = domain
@@ -255,9 +258,10 @@ echo "Caddy répond (HTTP 200)."
   },
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
-    const domain = (ctx.params.domain ?? '').trim()
+    const rawDomain = (ctx.params.domain ?? '').trim()
+    const domain = accessMode(ctx.params, 'ip') === 'domain' && rawDomain && !validateDomain(rawDomain) ? rawDomain : ''
     const port = ctx.params.port || '80'
-    const url = domain ? `https://${domain}` : `http://${ctx.vps.host}:${port}`
+    const url = domain ? `https://${domain}` : `http://${urlHost(ctx.vps.host)}:${port}`
     return {
       url,
       adminUrl: url,

@@ -1,7 +1,8 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
-import { check, collectHost, composeUninstallStep, dockerInstallStep, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
-import { validateComposeSecret, validateDomain, validateEmail, validatePort } from '../../src/shared/validators'
+import { accessHostPorts, check, collectHost, composeUninstallStep, dockerInstallStep, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessModeField, accessUrl, domainField, resolveAccess, sslEmailField, sslField } from '../../src/shared/access'
+import { validateComposeSecret, validatePort } from '../../src/shared/validators'
 
 // FeatherPanel — official "By hand" Docker Compose method from the vendor documentation:
 // https://featherpanel.com/docs/panel/installation/docker/
@@ -16,16 +17,10 @@ const COMPOSE_URL = 'https://raw.githubusercontent.com/MythicalLTD/FeatherPanel/
 const HTTP_OK = '200|301|302|303|307|308'
 
 const fields: ParamField[] = [
-  {
-    key: 'domain',
-    label: 'Domaine du panneau (facultatif)',
-    type: 'domain',
-    group: 'domain',
-    placeholder: 'panel.mondomaine.fr',
-    help: 'Si renseigné, Nginx est installé devant FeatherPanel (proxy vers 127.0.0.1:port), avec HTTPS facultatif. Laissez vide pour un accès direct par IP et port.'
-  },
-  { key: 'ssl', label: 'Activer HTTPS (Let’s Encrypt via Nginx)', type: 'checkbox', default: 'true', group: 'domain', help: 'Nécessite un domaine pointé vers ce VPS. Désactivez pour un accès direct sans domaine.' },
-  { key: 'ssl_email', label: 'E-mail Let’s Encrypt', type: 'email', group: 'domain', placeholder: 'admin@mondomaine.fr', help: 'Requis si HTTPS est activé.' },
+  accessModeField('ip', 'Accès direct par IP et port, ou par un sous-domaine : Nginx (modèle officiel) est alors installé devant FeatherPanel, avec HTTPS facultatif.'),
+  domainField('panel.mondomaine.fr', 'Requis en mode sous-domaine : Nginx (modèle officiel) relaie le domaine vers 127.0.0.1:port.'),
+  sslField('true', 'Nécessite un domaine pointé vers ce VPS. Certificat Let’s Encrypt installé par Certbot (modèle Nginx SSL officiel).'),
+  sslEmailField(),
   {
     key: 'port',
     label: 'Port publié du panneau',
@@ -191,12 +186,8 @@ export const featherPanelInstaller: InstallerModule = {
     const p = ctx.params
     const port = Number(p.port || '4831')
     const portErr = validatePort(port)
-    const domain = (p.domain ?? '').trim()
-    const ssl = p.ssl === 'true'
-    const freePorts: number[] = []
-    if (!portErr) freePorts.push(port)
-    if (domain) freePorts.push(80)
-    if (ssl) freePorts.push(443)
+    const access = resolveAccess(p, 'ip')
+    const { freePorts, reusableNginxPorts } = accessHostPorts(access, portErr ? [] : [port])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
       versions: { ubuntu: ['22.04', '24.04', '25.04', '25.10', '26.04'], debian: ['11', '12', '13'] },
@@ -204,20 +195,11 @@ export const featherPanelInstaller: InstallerModule = {
       minRamMb: 1024,
       minDiskGb: 4,
       systemd: true,
-      freePorts
+      freePorts,
+      ...(reusableNginxPorts ? { reusableNginxPorts } : {})
     })
     if (portErr) checks.push(check('Port du panneau', false, portErr))
-    if (domain) {
-      const ed = validateDomain(domain)
-      checks.push(check('Domaine du panneau', !ed, ed ?? domain))
-    }
-    if (ssl && !domain) {
-      checks.push(check('HTTPS', false, 'Un domaine est requis pour activer HTTPS (ou désactivez HTTPS pour un accès direct par le port).'))
-    }
-    if (ssl) {
-      const ee = validateEmail(p.ssl_email ?? '')
-      checks.push(check('E-mail Let’s Encrypt', !ee, ee ?? p.ssl_email))
-    }
+    for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine du panneau', false, e))
     const ep = validateComposeSecret(p.db_password ?? '')
     checks.push(check('Mot de passe MariaDB', !ep, ep ?? 'Format valide'))
     const er = validateComposeSecret(p.redis_password ?? '')
@@ -231,17 +213,10 @@ export const featherPanelInstaller: InstallerModule = {
     const port = Number(p.port || '4831')
     const portErr = validatePort(port)
     if (portErr) throw new Error(portErr)
-    const domain = (p.domain ?? '').trim()
-    const ssl = p.ssl === 'true'
-    if (domain) {
-      const ed = validateDomain(domain)
-      if (ed) throw new Error(ed)
-    }
-    if (ssl && !domain) throw new Error('Un domaine est requis pour activer HTTPS (ou désactivez HTTPS pour un accès direct par le port).')
-    if (ssl) {
-      const ee = validateEmail(p.ssl_email ?? '')
-      if (ee) throw new Error('E-mail Let’s Encrypt requis pour activer HTTPS.')
-    }
+    const access = resolveAccess(p, 'ip')
+    if (access.errors.length) throw new Error(access.errors[0])
+    const domain = access.domain
+    const ssl = access.ssl
     const ed = validateComposeSecret(p.db_password ?? '')
     if (ed) throw new Error(ed)
     const er = validateComposeSecret(p.redis_password ?? '')
@@ -358,8 +333,7 @@ case "$CODE" in ${HTTP_OK}) echo "Accès par le domaine opérationnel (${scheme}
       })
     }
 
-    const scheme = ssl ? 'https' : 'http'
-    const url = domain ? `${scheme}://${domain}` : `http://${ctx.vps.host}:${port}`
+    const url = accessUrl(access, { host: ctx.vps.host, port })
     const notes = [
       'Premier démarrage : environ 5 minutes (migrations de la base par le conteneur backend).',
       'Ouvrez l’URL puis inscrivez-vous : le premier compte créé devient administrateur. Créez-le avant d’ouvrir l’URL à d’autres.',
@@ -393,9 +367,10 @@ case "$CODE" in ${HTTP_OK}) echo "Accès par le domaine opérationnel (${scheme}
 
   async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
     const port = Number(ctx.params.port || '4831')
-    const domain = (ctx.params.domain ?? '').trim()
-    const domainOk = Boolean(domain) && !validateDomain(domain)
-    const ssl = ctx.params.ssl === 'true' && domainOk
+    const access = resolveAccess(ctx.params, 'ip')
+    const domain = access.domain
+    const domainOk = access.mode === 'domain' && Boolean(domain)
+    const ssl = access.ssl
     const scheme = ssl ? 'https' : 'http'
     const webPort = ssl ? 443 : 80
     // Local probe (--resolve): validates nginx + certificate without depending on public DNS hairpin.
@@ -429,10 +404,8 @@ case "$CODE" in ${HTTP_OK}) echo "Accès par le domaine opérationnel (${scheme}
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
     const port = ctx.params.port || '4831'
-    const domain = (ctx.params.domain ?? '').trim()
-    const domainOk = Boolean(domain) && !validateDomain(domain)
-    const ssl = ctx.params.ssl === 'true' && domainOk
-    const url = domainOk ? `${ssl ? 'https' : 'http'}://${domain}` : `http://${ctx.vps.host}:${port}`
+    const access = resolveAccess(ctx.params, 'ip')
+    const url = accessUrl(access, { host: ctx.vps.host, port })
     return {
       url,
       adminUrl: url,
@@ -446,8 +419,8 @@ case "$CODE" in ${HTTP_OK}) echo "Accès par le domaine opérationnel (${scheme}
 
   async uninstall(ctx: InstallerContext) {
     const steps: PlanStep[] = [composeUninstallStep(DIR)]
-    const domain = (ctx.params.domain ?? '').trim()
-    if (domain) {
+    const access = resolveAccess(ctx.params, 'ip')
+    if (access.mode === 'domain' && access.domain) {
       steps.push({
         id: 'uninstall-nginx',
         title: 'Suppression de la configuration Nginx de FeatherPanel',

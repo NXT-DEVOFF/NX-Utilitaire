@@ -61,7 +61,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 680,
     show: false,
-    backgroundColor: '#0A0A0B',
+    backgroundColor: '#000000',
     title: 'NX-UTILITAIRE',
     icon,
     autoHideMenuBar: true,

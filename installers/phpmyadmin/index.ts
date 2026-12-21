@@ -1,13 +1,15 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
-import { certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessHostPorts, certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
 import { phpMyAdminVersions } from '../../src/main/updates/versionService'
-import { validateEmail, validateHost, validateIpList, validatePort, validateUnixUser } from '../../src/shared/validators'
+import { accessModeField, accessUrl, domainField, resolveAccess, sslEmailField, sslField } from '../../src/shared/access'
+import { validateHost, validateIpList, validatePort, validateUnixUser } from '../../src/shared/validators'
 
 const fields: ParamField[] = [
-  { key: 'domain', label: 'Domaine de phpMyAdmin', type: 'domain', required: true, group: 'domain', placeholder: 'pma.mondomaine.fr' },
-  { key: 'ssl', label: 'Activer HTTPS (Let’s Encrypt)', type: 'checkbox', default: 'true', group: 'domain' },
-  { key: 'ssl_email', label: 'E-mail Let’s Encrypt', type: 'email', group: 'domain', placeholder: 'admin@mondomaine.fr', help: 'Requis si HTTPS est activé.' },
+  accessModeField('domain', 'Accès par sous-domaine/domaine derrière Nginx, ou accès direct par l’adresse IP du VPS sur le port 80.'),
+  domainField('pma.mondomaine.fr', 'Requis en mode sous-domaine : Nginx sert phpMyAdmin sur le port 80 (et 443 avec HTTPS).'),
+  sslField('true'),
+  sslEmailField(),
   {
     key: 'db_mode',
     label: 'Serveur de base de données',
@@ -49,8 +51,8 @@ export const phpMyAdminInstaller: InstallerModule = {
   async validateRequirements(ctx: InstallerContext): Promise<PreflightResult> {
     const facts = await collectHost(ctx)
     const p = ctx.params
-    const ssl = p.ssl === 'true'
-    const ports = ssl ? [80, 443] : [80]
+    const access = resolveAccess(p, 'domain')
+    const { freePorts, reusableNginxPorts } = accessHostPorts(access, [80])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
       versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
@@ -58,12 +60,10 @@ export const phpMyAdminInstaller: InstallerModule = {
       minRamMb: 512,
       minDiskGb: 2,
       systemd: true,
-      freePorts: ports
+      freePorts,
+      ...(reusableNginxPorts ? { reusableNginxPorts } : {})
     })
-    if (ssl) {
-      const e = validateEmail(p.ssl_email ?? '')
-      checks.push(check('E-mail Let’s Encrypt', !e, e ?? p.ssl_email))
-    }
+    for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine', false, e))
     const eu = validateUnixUser(p.web_user ?? '')
     checks.push(check('Utilisateur HTTP', !eu, eu ?? p.web_user))
     if ((p.db_mode ?? 'local') === 'external') {
@@ -81,7 +81,9 @@ export const phpMyAdminInstaller: InstallerModule = {
     const p = ctx.params
     const version = ctx.version
     if (!/^5\.\d+\.\d+$/.test(version)) throw new Error('Version phpMyAdmin invalide.')
-    const ssl = p.ssl === 'true'
+    const access = resolveAccess(p, 'domain')
+    if (access.errors.length) throw new Error(access.errors[0])
+    const ssl = access.ssl
     const steps: PlanStep[] = [
       {
         id: 'packages',
@@ -131,6 +133,8 @@ printf '%s\\n' "\\$cfg['Servers'][\\$i]['auth_type'] = 'cookie';" >> "$CONF"
 printf '%s\\n' "\\$cfg['Servers'][\\$i]['compress'] = false;" >> "$CONF"
 printf '%s\\n' "\\$cfg['Servers'][\\$i]['AllowNoPassword'] = false;" >> "$CONF"
 printf '%s\\n' "\\$cfg['UploadDir'] = '';" "\\$cfg['SaveDir'] = '';" >> "$CONF"
+SERVER_NAME="_"
+if [ "$NX_ACCESS_MODE" = "domain" ]; then SERVER_NAME="$NX_DOMAIN"; fi
 printf '%s\\n' "$NX_WEB_PASSWORD" | htpasswd -i -B -c /etc/nginx/.htpasswd-pma "$NX_WEB_USER" >/dev/null
 chown root:www-data /etc/nginx/.htpasswd-pma
 chmod 640 /etc/nginx/.htpasswd-pma
@@ -149,7 +153,7 @@ cat > /etc/nginx/sites-available/nx-phpmyadmin.conf <<NXNGINX
 server {
     listen 80;
     listen [::]:80;
-    server_name \${NX_DOMAIN};
+    server_name \${SERVER_NAME};
     root /usr/share/phpmyadmin;
     index index.php index.html;
     access_log /var/log/nginx/nx-phpmyadmin.access.log;
@@ -168,6 +172,7 @@ server {
 }
 NXNGINX
 ln -sf /etc/nginx/sites-available/nx-phpmyadmin.conf /etc/nginx/sites-enabled/nx-phpmyadmin.conf
+if [ "$NX_ACCESS_MODE" = "ip" ] && [ -L /etc/nginx/sites-enabled/default ]; then rm -f /etc/nginx/sites-enabled/default; fi
 nginx -t
 systemctl reload nginx
 chown -R www-data:www-data /usr/share/phpmyadmin
@@ -177,19 +182,22 @@ echo "Configuration appliquée."
       }
     ]
     if (ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))
-    const scheme = ssl ? 'https' : 'http'
+    const urlExpr =
+      access.mode === 'domain'
+        ? ssl
+          ? `--resolve "${access.domain}:443:127.0.0.1" "https://${access.domain}/"`
+          : `-H "Host: ${access.domain}" "http://127.0.0.1/"`
+        : `"http://127.0.0.1/"`
     steps.push({
       id: 'verify',
       title: 'Vérification du service et de l’accès web',
       script: `systemctl is-active --quiet nginx
 PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 systemctl is-active --quiet "php\${PHP_VER}-fpm"
-if [ "$NX_SSL" = "true" ]; then
-${httpCodeSnippet(`--resolve "$NX_DOMAIN:443:127.0.0.1" "https://$NX_DOMAIN/"`, '200|401')}else
-${httpCodeSnippet(`-H "Host: $NX_DOMAIN" "http://127.0.0.1/"`, '200|401')}fi
-`,
+${httpCodeSnippet(urlExpr, '401|403')}`,
       verify: 'echo "Service phpMyAdmin opérationnel"'
     })
+    const baseUrl = accessUrl(access, { host: ctx.vps.host })
     return {
       steps,
       meta: {
@@ -197,14 +205,18 @@ ${httpCodeSnippet(`-H "Host: $NX_DOMAIN" "http://127.0.0.1/"`, '200|401')}fi
         supportsUpdate: false,
         uninstallable: false,
         result: {
-          url: `${scheme}://${p.domain}`,
-          adminUrl: `${scheme}://${p.domain}`,
+          url: baseUrl,
+          adminUrl: baseUrl,
           username: p.web_user,
           version,
           notes: [
             'Double authentification : HTTP Basic (utilisateur ci-dessus), puis connexion SQL sur la page phpMyAdmin.',
-            p.allowed_ips ? `Accès limité aux adresses IP : ${p.allowed_ips}` : 'Aucune restriction IP configurée (HTTPS et authentification HTTP actives).',
-            'HTTPS obligatoire lorsque l’option SSL est activée.'
+            p.allowed_ips ? `Accès limité aux adresses IP : ${p.allowed_ips}` : 'Aucune restriction IP configurée.',
+            access.mode === 'domain'
+              ? access.ssl
+                ? 'Accès par le domaine avec HTTPS Let’s Encrypt (redirection HTTP vers HTTPS par Certbot).'
+                : 'Accès par le domaine en HTTP : activez l’option SSL pour chiffrer les échanges.'
+              : 'Accès direct par l’adresse IP du VPS sur le port 80 (aucun domaine requis).'
           ]
         }
       }
@@ -213,11 +225,14 @@ ${httpCodeSnippet(`-H "Host: $NX_DOMAIN" "http://127.0.0.1/"`, '200|401')}fi
 
   async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
     const p = ctx.params
-    const ssl = p.ssl === 'true'
-    const scheme = ssl ? 'https' : 'http'
-    const codeCmd = ssl
-      ? `curl -k -s -o /dev/null -w '%{http_code}' --max-time 20 --resolve ${p.domain}:443:127.0.0.1 https://${p.domain}/`
-      : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'Host: ${p.domain}' http://127.0.0.1/`
+    const access = resolveAccess(p, 'domain')
+    const scheme = access.ssl ? 'https' : 'http'
+    const codeCmd =
+      access.mode === 'domain'
+        ? access.ssl
+          ? `curl -k -s -o /dev/null -w '%{http_code}' --max-time 20 --resolve ${access.domain}:443:127.0.0.1 https://${access.domain}/`
+          : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'Host: ${access.domain}' http://127.0.0.1/`
+        : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 http://127.0.0.1/`
     const res = await ctx.exec(
       `echo "NGINX=$(systemctl is-active nginx 2>/dev/null || true)"; echo "FPM=$(systemctl is-active "php$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')-fpm" 2>/dev/null || true)"; echo "HTTP=$(${codeCmd} || true)"; echo "VER=$(test -f /usr/share/phpmyadmin/index.php && echo ok || echo absent)"`
     )
@@ -226,22 +241,25 @@ ${httpCodeSnippet(`-H "Host: $NX_DOMAIN" "http://127.0.0.1/"`, '200|401')}fi
       const i = line.indexOf('=')
       if (i > 0) vals[line.slice(0, i)] = line.slice(i + 1).trim()
     }
-    const httpOk = /^(200|401)$/.test(vals.HTTP ?? '')
+    // Without HTTP credentials the vhost must answer 401 (or 403 when an IP allowlist is configured);
+    // a 200 here would mean another site (for example the default Nginx page) is served instead.
+    const httpOk = /^(401|403)$/.test(vals.HTTP ?? '')
+    const accessLabel = access.mode === 'domain' ? `Accès ${scheme}://${access.domain}` : 'Accès http://127.0.0.1/'
     const checks = [
       { label: 'Service nginx actif', status: vals.NGINX === 'active' ? ('ok' as const) : ('error' as const), detail: vals.NGINX },
       { label: 'PHP-FPM actif', status: vals.FPM === 'active' ? ('ok' as const) : ('error' as const), detail: vals.FPM },
-      { label: `Accès ${scheme}://${p.domain}`, status: httpOk ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.HTTP}` },
+      { label: accessLabel, status: httpOk ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.HTTP}` },
       { label: 'Fichiers phpMyAdmin', status: vals.VER === 'ok' ? ('ok' as const) : ('error' as const) }
     ]
     return { ok: checks.every((c) => c.status === 'ok'), checks, version: ctx.version }
   },
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
-    const ssl = ctx.params.ssl === 'true'
-    const scheme = ssl ? 'https' : 'http'
+    const access = resolveAccess(ctx.params, 'domain')
+    const url = accessUrl(access, { host: ctx.vps.host })
     return {
-      url: `${scheme}://${ctx.params.domain}`,
-      adminUrl: `${scheme}://${ctx.params.domain}`,
+      url,
+      adminUrl: url,
       username: ctx.params.web_user,
       version: verify?.version ?? ctx.version,
       notes: [

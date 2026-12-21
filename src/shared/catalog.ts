@@ -9,14 +9,13 @@ export const CATALOG: Software[] = [
     name: 'Pterodactyl Panel',
     category: 'panels',
     description:
-      'Panel de gestion de serveurs de jeux open source. Installe PHP 8.3, MariaDB, Redis, Nginx, les files d’attente, le cron et un certificat SSL.',
+      'Panel de gestion de serveurs de jeux open source. Installe PHP 8.3, MariaDB, Redis, Nginx, les files d’attente et le cron. Accès au choix par adresse IP du VPS ou par sous-domaine avec HTTPS Let’s Encrypt.',
     compatibility: 'Ubuntu 22.04 / 24.04 — x86_64 ou arm64',
-    prerequisites: ['2 Go de RAM minimum (4 Go recommandés)', '8 Go d’espace disque libre', 'Domaine pointé vers le VPS', 'Ports 80 et 443 libres'],
+    prerequisites: ['2 Go de RAM minimum (4 Go recommandés)', '8 Go d’espace disque libre', 'Adresse IP du VPS ou domaine pointé vers le VPS', 'Port 80 libre (et 443 avec HTTPS)'],
     docsUrl: 'https://pterodactyl.io/',
     status: 'available',
     installerId: 'pterodactyl',
     icon: 'gamepad',
-    color: '#6366F1',
     tag: 'Panel'
   },
   {
@@ -31,7 +30,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'wings',
     icon: 'gamepad',
-    color: '#818CF8',
     tag: 'Panel'
   },
   {
@@ -39,14 +37,13 @@ export const CATALOG: Software[] = [
     name: 'FeatherPanel',
     category: 'panels',
     description:
-      'Panel de serveurs de jeux open source (AGPL-3.0). Déploie le fichier Docker Compose officiel (MariaDB, Redis, backend, frontend, worker asynchrone). Domaine facultatif : Nginx (modèle officiel) et HTTPS Let’s Encrypt.',
+      'Panel de serveurs de jeux open source (AGPL-3.0). Déploie le fichier Docker Compose officiel (MariaDB, Redis, backend, frontend, worker asynchrone). Accès au choix par adresse IP du VPS ou par sous-domaine : Nginx (modèle officiel) et HTTPS Let’s Encrypt.',
     compatibility: 'Debian 11 / 12 / 13, Ubuntu 22.04 à 26.04 — x86_64 ou arm64',
-    prerequisites: ['Docker (installé si absent)', 'Environ 5 minutes pour le premier démarrage', 'Port 4831 libre (ou port choisi)', 'Domaine pointé vers le VPS pour HTTPS'],
+    prerequisites: ['Docker (installé si absent)', 'Environ 5 minutes pour le premier démarrage', 'Port 4831 libre (ou port choisi)', 'Adresse IP du VPS ou domaine pointé vers le VPS pour HTTPS'],
     docsUrl: 'https://featherpanel.com/docs/',
     status: 'available',
     installerId: 'featherpanel',
     icon: 'feather',
-    color: '#38BDF8',
     tag: 'Panel'
   },
 
@@ -62,7 +59,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'mariadb',
     icon: 'database',
-    color: '#0EA5E9',
     tag: 'Base de données'
   },
   {
@@ -76,7 +72,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'mysql',
     icon: 'database',
-    color: '#60A5FA',
     tag: 'Base de données'
   },
   {
@@ -90,7 +85,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'postgresql',
     icon: 'database',
-    color: '#3B82F6',
     tag: 'Base de données'
   },
   {
@@ -104,35 +98,32 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'redis',
     icon: 'zap',
-    color: '#EF4444',
     tag: 'Cache'
   },
   {
     id: 'phpmyadmin',
     name: 'phpMyAdmin',
     category: 'databases',
-    description: 'Interface web de gestion MySQL/MariaDB derrière Nginx, protégée par HTTPS, authentification HTTP et restriction IP facultative.',
+    description:       'Interface web de gestion MySQL/MariaDB derrière Nginx, protégée par authentification HTTP et restriction IP facultative. Accès au choix par adresse IP du VPS ou par sous-domaine avec HTTPS.',
     compatibility: 'Ubuntu 22.04 / 24.04, Debian 12+',
-    prerequisites: ['Domaine pointé vers le VPS', 'Serveur MariaDB/MySQL local ou distant', 'Ports 80 et 443 libres'],
+    prerequisites: ['Adresse IP du VPS ou domaine pointé vers le VPS', 'Serveur MariaDB/MySQL local ou distant', 'Port 80 libre (et 443 avec HTTPS)'],
     docsUrl: 'https://www.phpmyadmin.net/docs/',
     status: 'available',
     installerId: 'phpmyadmin',
     icon: 'table',
-    color: '#F59E0B',
     tag: 'Outil web'
   },
   {
     id: 'adminer',
     name: 'Adminer',
     category: 'databases',
-    description: 'Gestionnaire de bases de données léger en un seul fichier PHP (MySQL/MariaDB, PostgreSQL, SQLite). Déployé derrière Nginx et PHP-FPM avec authentification HTTP, HTTPS Let’s Encrypt facultatif.',
+    description:       'Gestionnaire de bases de données léger en un seul fichier PHP (MySQL/MariaDB, PostgreSQL, SQLite). Déployé derrière Nginx et PHP-FPM avec authentification HTTP. Accès au choix par adresse IP du VPS ou par sous-domaine avec HTTPS Let’s Encrypt facultatif.',
     compatibility: 'Ubuntu 22.04 / 24.04, Debian 12 / 13 — x86_64 ou arm64',
-    prerequisites: ['Nginx et PHP-FPM (installés si absents)', 'Port 80 libre (ou port personnalisé)', 'Domaine pointé vers le VPS pour HTTPS'],
+    prerequisites: ['Nginx et PHP-FPM (installés si absents)', 'Port libre (80 par défaut, ou port personnalisé en mode IP)', 'Adresse IP du VPS ou domaine pointé vers le VPS pour HTTPS'],
     docsUrl: 'https://www.adminer.org/',
     status: 'available',
     installerId: 'adminer',
     icon: 'table',
-    color: '#FBBF24',
     tag: 'Outil web'
   },
 
@@ -148,7 +139,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'nginx',
     icon: 'globe',
-    color: '#22C55E',
     tag: 'Web'
   },
   {
@@ -162,7 +152,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'nginx-proxy-manager',
     icon: 'route',
-    color: '#10B981',
     tag: 'Proxy'
   },
   {
@@ -176,21 +165,19 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'traefik',
     icon: 'route',
-    color: '#14B8A6',
     tag: 'Proxy'
   },
   {
     id: 'caddy',
     name: 'Caddy',
     category: 'web',
-    description: 'Serveur web avec HTTPS automatique. Installe Caddy depuis le dépôt APT officiel : site statique ou proxy inverse, certificat Let’s Encrypt automatique dès qu’un domaine est renseigné.',
+    description:       'Serveur web avec HTTPS automatique. Installe Caddy depuis le dépôt APT officiel : site statique ou proxy inverse. Accès au choix par adresse IP du VPS (HTTP sur le port choisi) ou par sous-domaine (certificat Let’s Encrypt automatique).',
     compatibility: 'Ubuntu 22.04 / 24.04, Debian 12 / 13 — x86_64 ou arm64',
-    prerequisites: ['Dépôt APT officiel Caddy (Cloudsmith)', 'Ports 80 et 443 libres avec domaine (ou port HTTP personnalisé sans domaine)', 'Domaine pointé vers le VPS pour HTTPS'],
+    prerequisites: ['Dépôt APT officiel Caddy (Cloudsmith)', 'Mode adresse IP : port HTTP libre ; mode sous-domaine : ports 80 et 443 libres', 'Domaine pointé vers le VPS pour le mode sous-domaine'],
     docsUrl: 'https://caddyserver.com/docs/',
     status: 'available',
     installerId: 'caddy',
     icon: 'globe',
-    color: '#4ADE80',
     tag: 'Web'
   },
   {
@@ -204,7 +191,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'apache',
     icon: 'globe',
-    color: '#FB7185',
     tag: 'Web'
   },
 
@@ -220,7 +206,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'docker',
     icon: 'container',
-    color: '#2563EB',
     tag: 'Conteneurs'
   },
   {
@@ -234,21 +219,19 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'docker-compose',
     icon: 'layers',
-    color: '#3B82F6',
     tag: 'Conteneurs'
   },
   {
     id: 'portainer',
     name: 'Portainer CE',
     category: 'docker',
-    description: 'Interface web de gestion Docker. Déploiement Docker Compose officiel sur le port 9443 (HTTPS).',
+    description:       'Interface web de gestion Docker. Déploiement Docker Compose officiel sur le port 9443 (HTTPS). Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
-    prerequisites: ['1 Go de RAM libre', 'Port 9443 libre', 'Docker sera installé si absent'],
+    prerequisites: ['1 Go de RAM libre', 'Port 9443 libre (ou accès par sous-domaine)', 'Docker sera installé si absent'],
     docsUrl: 'https://docs.portainer.io/',
     status: 'available',
     installerId: 'portainer',
     icon: 'box',
-    color: '#0EA5E9',
     tag: 'Docker'
   },
   {
@@ -262,7 +245,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'watchtower',
     icon: 'refresh',
-    color: '#38BDF8',
     tag: 'Docker'
   },
 
@@ -271,70 +253,65 @@ export const CATALOG: Software[] = [
     id: 'uptime-kuma',
     name: 'Uptime Kuma',
     category: 'monitoring',
-    description: 'Surveillance de disponibilité avec interface web. Déploiement Docker Compose officiel sur le port 3001.',
+    description:       'Surveillance de disponibilité avec interface web. Déploiement Docker Compose officiel sur le port 3001. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
-    prerequisites: ['512 Mo de RAM libre', 'Port 3001 libre', 'Docker sera installé si absent'],
+    prerequisites: ['512 Mo de RAM libre', 'Port 3001 libre (ou accès par sous-domaine)', 'Docker sera installé si absent'],
     docsUrl: 'https://github.com/louislam/uptime-kuma/wiki',
     status: 'available',
     installerId: 'uptime-kuma',
     icon: 'activity',
-    color: '#22C55E',
     tag: 'Supervision'
   },
   {
     id: 'grafana',
     name: 'Grafana',
     category: 'monitoring',
-    description: 'Tableaux de bord et visualisation de métriques. Déploiement Docker Compose officiel avec compte administrateur initial.',
+    description:       'Tableaux de bord et visualisation de métriques. Déploiement Docker Compose officiel avec compte administrateur initial. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
-    prerequisites: ['512 Mo de RAM libre', 'Port 3000 libre', 'Docker sera installé si absent'],
+    prerequisites: ['512 Mo de RAM libre', 'Port 3000 libre (ou accès par sous-domaine)', 'Docker sera installé si absent'],
     docsUrl: 'https://grafana.com/docs/grafana/latest/',
     status: 'available',
     installerId: 'grafana',
     icon: 'bar-chart',
-    color: '#F97316',
     tag: 'Supervision'
   },
   {
     id: 'prometheus',
     name: 'Prometheus',
     category: 'monitoring',
-    description: 'Collecte et stockage de métriques. Déploiement Docker Compose officiel sur le port 9090 avec configuration de base.',
+    description:       'Collecte et stockage de métriques. Déploiement Docker Compose officiel sur le port 9090 avec configuration de base. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
-    prerequisites: ['512 Mo de RAM libre', 'Port 9090 libre', 'Docker sera installé si absent'],
+    prerequisites: ['512 Mo de RAM libre', 'Port 9090 libre (ou accès par sous-domaine)', 'Docker sera installé si absent'],
     docsUrl: 'https://prometheus.io/docs/',
     status: 'available',
     installerId: 'prometheus',
     icon: 'flame',
-    color: '#E6522C',
     tag: 'Supervision'
   },
   {
     id: 'netdata',
     name: 'Netdata',
     category: 'monitoring',
-    description: 'Supervision temps réel du serveur. Déploiement Docker Compose officiel netdata/netdata:stable (réseau hôte, métriques système et conteneurs, port 19999).',
+    description:       'Supervision temps réel du serveur. Déploiement Docker Compose officiel netdata/netdata:stable (réseau hôte, métriques système et conteneurs, port 19999). Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
     prerequisites: ['512 Mo de RAM libre', 'Port 19999 libre (ou port personnalisé)', 'Docker sera installé si absent'],
     docsUrl: 'https://learn.netdata.cloud/docs/netdata-agent/installation/docker',
     status: 'available',
     installerId: 'netdata',
     icon: 'gauge',
-    color: '#14B8A6',
     tag: 'Supervision'
   },
   {
     id: 'beszel',
     name: 'Beszel',
     category: 'monitoring',
-    description: 'Supervision légère de serveurs. Déploiement Docker Compose officiel du hub henrygd/beszel (port 8090) ; ajoutez ensuite les systèmes et agents depuis l’interface.',
+    description:       'Supervision légère de serveurs. Déploiement Docker Compose officiel du hub henrygd/beszel (port 8090) ; ajoutez ensuite les systèmes et agents depuis l’interface. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
     prerequisites: ['256 Mo de RAM libre', 'Port 8090 libre (ou port personnalisé)', 'Docker sera installé si absent'],
     docsUrl: 'https://www.beszel.dev/guide',
     status: 'available',
     installerId: 'beszel',
     icon: 'gauge',
-    color: '#2DD4BF',
     tag: 'Supervision'
   },
 
@@ -343,14 +320,13 @@ export const CATALOG: Software[] = [
     id: 'nextcloud',
     name: 'Nextcloud',
     category: 'services',
-    description: 'Plateforme de stockage et de collaboration. Pile Docker Compose officielle : nextcloud:apache, mariadb:lts, redis:alpine et conteneur cron, compte administrateur créé au premier démarrage.',
+    description:       'Plateforme de stockage et de collaboration. Pile Docker Compose officielle : nextcloud:apache, mariadb:lts, redis:alpine et conteneur cron, compte administrateur créé au premier démarrage. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
     prerequisites: ['1 Go de RAM minimum (2 Go recommandés)', '4 Go d’espace disque libre', 'Port 8080 libre (ou port personnalisé)', 'Docker sera installé si absent'],
     docsUrl: 'https://docs.nextcloud.com/server/latest/admin_manual/',
     status: 'available',
     installerId: 'nextcloud',
     icon: 'cloud',
-    color: '#0082C9',
     tag: 'Service'
   },
   {
@@ -364,7 +340,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'vaultwarden',
     icon: 'shield',
-    color: '#60A5FA',
     tag: 'Service'
   },
   {
@@ -378,7 +353,6 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'wireguard',
     icon: 'shield',
-    color: '#F87171',
     tag: 'Réseau'
   },
   {
@@ -392,49 +366,45 @@ export const CATALOG: Software[] = [
     status: 'available',
     installerId: 'cloudflare-tunnel',
     icon: 'cloud',
-    color: '#FB923C',
     tag: 'Réseau'
   },
   {
     id: 'silo',
     name: 'Silo (stockage S3)',
     category: 'services',
-    description: 'Stockage objet compatible S3. Déploie Silo (docker.io/pgsty/silo), fork communautaire maintenu de MinIO avec API S3, console web et variables MINIO_* — le MinIO Community d’origine n’est plus distribué (images retirées, dépôt archivé).',
+    description:       'Stockage objet compatible S3. Déploie Silo (docker.io/pgsty/silo), fork communautaire maintenu de MinIO avec API S3, console web et variables MINIO_* — le MinIO Community d’origine n’est plus distribué (images retirées, dépôt archivé). Console accessible au choix par adresse IP ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
     prerequisites: ['512 Mo de RAM libre', '2 Go d’espace disque libre', 'Ports 9000 (API S3) et 9001 (console) libres', 'Docker sera installé si absent'],
     docsUrl: 'https://silo.pgsty.com/',
     status: 'available',
     installerId: 'silo',
     icon: 'hard-drive',
-    color: '#F43F5E',
     tag: 'Stockage'
   },
   {
     id: 'gitea',
     name: 'Gitea',
     category: 'services',
-    description: 'Forge Git légère. Déploiement Docker Compose officiel (docker.gitea.com/gitea:latest) : base SQLite, ports web 3000 et SSH Git 2222.',
+    description:       'Forge Git légère. Déploiement Docker Compose officiel (docker.gitea.com/gitea:latest) : base SQLite, ports web 3000 et SSH Git 2222. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
     prerequisites: ['512 Mo de RAM (1 Go recommandé)', '2 Go d’espace disque libre', 'Ports 3000 et 2222 libres (ou ports personnalisés)', 'Docker sera installé si absent'],
     docsUrl: 'https://docs.gitea.com/',
     status: 'available',
     installerId: 'gitea',
     icon: 'git-branch',
-    color: '#4ADE80',
     tag: 'Développement'
   },
   {
     id: 'gitlab',
     name: 'GitLab',
     category: 'services',
-    description: 'Forge DevOps complète (GitLab Community Edition). Déploiement Docker Compose officiel gitlab/gitlab-ce:latest avec compte root initial, ports HTTP 8929 et SSH Git 2424.',
+    description:       'Forge DevOps complète (GitLab Community Edition). Déploiement Docker Compose officiel gitlab/gitlab-ce:latest avec compte root initial, ports HTTP 8929 et SSH Git 2424. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
     compatibility: 'Ubuntu, Debian, AlmaLinux, Rocky, Fedora — x86_64 ou arm64',
     prerequisites: ['4 Go de RAM minimum (8 Go recommandés)', '10 Go d’espace disque libre', 'Ports 8929 et 2424 libres (ou ports personnalisés)', 'Docker sera installé si absent'],
     docsUrl: 'https://docs.gitlab.com/install/docker/installation/',
     status: 'available',
     installerId: 'gitlab',
     icon: 'git-branch',
-    color: '#FC6D26',
     tag: 'Développement'
   }
 ]

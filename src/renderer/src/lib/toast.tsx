@@ -69,7 +69,7 @@ export function ToastProvider({ enabled, children }: { enabled: boolean; childre
             info: <Info size={17} className="mt-0.5 shrink-0 text-ink-muted" />
           }
           return (
-            <div key={t.id} className={cn('pointer-events-auto flex items-start gap-3 rounded-xl border px-3.5 py-3 shadow-2xl backdrop-blur animate-slideIn', tones[t.tone])}>
+            <div key={t.id} className={cn('pointer-events-auto flex items-start gap-3 rounded-lg border px-3.5 py-3 shadow-xl animate-slideIn', tones[t.tone])}>
               {icons[t.tone]}
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold leading-snug">{t.title}</p>

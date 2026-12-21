@@ -1,13 +1,15 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
-import { certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessHostPorts, certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
 import { githubReleases } from '../../src/main/updates/versionService'
-import { validateAppPassword, validateDomain, validateEmail, validateSqlPassword, validateUnixUser } from '../../src/shared/validators'
+import { accessModeField, accessUrl, domainField, resolveAccess, sslEmailField, sslField } from '../../src/shared/access'
+import { validateAppPassword, validateEmail, validateHost, validateSqlPassword, validateUnixUser } from '../../src/shared/validators'
 
 const fields: ParamField[] = [
-  { key: 'domain', label: 'Domaine du panel', type: 'domain', required: true, group: 'domain', placeholder: 'panel.mondomaine.fr' },
-  { key: 'ssl', label: 'Activer HTTPS (Let’s Encrypt)', type: 'checkbox', default: 'true', group: 'domain' },
-  { key: 'ssl_email', label: 'E-mail Let’s Encrypt', type: 'email', group: 'domain', placeholder: 'admin@mondomaine.fr', help: 'Requis si HTTPS est activé.' },
+  accessModeField('domain', 'Accès par sous-domaine/domaine derrière Nginx, ou accès direct par l’adresse IP du VPS sur le port 80.'),
+  domainField('panel.mondomaine.fr', 'Requis en mode sous-domaine : Nginx sert le panel sur le port 80 (et 443 avec HTTPS).'),
+  sslField('true'),
+  sslEmailField(),
   { key: 'admin_email', label: 'E-mail de l’administrateur', type: 'email', required: true, group: 'access', placeholder: 'admin@mondomaine.fr' },
   { key: 'admin_username', label: 'Nom d’utilisateur administrateur', type: 'text', required: true, group: 'access', validate: 'unix_user', placeholder: 'nxadmin' },
   { key: 'admin_first_name', label: 'Prénom administrateur', type: 'text', required: true, group: 'access', placeholder: 'Alex' },
@@ -18,7 +20,7 @@ const fields: ParamField[] = [
 
 const NAME_RE = /^[\p{L} '’-]{1,50}$/u
 
-export function buildPanelSteps(version: string, ssl: boolean): PlanStep[] {
+export function buildPanelSteps(version: string, ssl: boolean, panelUrl: string, serverName: string, webProbe: string): PlanStep[] {
   const steps: PlanStep[] = [
     {
       id: 'system',
@@ -111,11 +113,9 @@ set_env() {
     printf '%s=%s\\n' "$key" "$value" >> .env
   fi
 }
-APP_SCHEME="http"
-if [ "$NX_SSL" = "true" ]; then APP_SCHEME="https"; fi
 set_env APP_ENV production
 set_env APP_DEBUG false
-set_env APP_URL "\${APP_SCHEME}://$NX_DOMAIN"
+set_env APP_URL "$NX_PANEL_URL"
 set_env APP_TIMEZONE UTC
 set_env APP_ENVIRONMENT_ONLY true
 set_env DB_CONNECTION mysql
@@ -139,8 +139,9 @@ sudo -u www-data php artisan key:generate --force
 sudo -u www-data php artisan migrate --seed --force
 sudo -u www-data php artisan --version
 `,
-      verify: 'cd /var/www/pterodactyl && grep -q "^APP_KEY=base64:" .env && echo "Clé applicative générée"'
-    },
+              env: { NX_PANEL_URL: panelUrl },
+        verify: 'cd /var/www/pterodactyl && grep -q "^APP_KEY=base64:" .env && echo "Clé applicative générée"'
+      },
     {
       id: 'admin',
       title: 'Création du compte administrateur',
@@ -186,12 +187,13 @@ systemctl enable --now pteroq.service
     },
     {
       id: 'nginx_config',
-      title: 'Configuration de Nginx pour le domaine du panel',
+      title: 'Configuration de Nginx pour le panel (domaine ou adresse IP)',
+      env: { NX_SERVER_NAME: serverName },
       script: `cat > /etc/nginx/sites-available/pterodactyl.conf <<NXNGINX
 server {
     listen 80;
     listen [::]:80;
-    server_name \${NX_DOMAIN};
+    server_name \${NX_SERVER_NAME};
 
     root /var/www/pterodactyl/public;
     index index.php;
@@ -233,6 +235,7 @@ server {
 }
 NXNGINX
 ln -sf /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/sites-enabled/pterodactyl.conf
+if [ "$NX_SERVER_NAME" = "_" ] && [ -L /etc/nginx/sites-enabled/default ]; then rm -f /etc/nginx/sites-enabled/default; fi
 nginx -t
 systemctl reload nginx
 `,
@@ -246,9 +249,8 @@ systemctl reload nginx
     script: `systemctl is-active --quiet nginx php8.3-fpm mariadb redis-server pteroq
 cd /var/www/pterodactyl
 sudo -u www-data php artisan --version
-if [ "$NX_SSL" = "true" ]; then
-${httpCodeSnippet(`--resolve "$NX_DOMAIN:443:127.0.0.1" "https://$NX_DOMAIN/"`, '200|301|302|303|307|308')}else
-${httpCodeSnippet(`-H "Host: $NX_DOMAIN" "http://127.0.0.1/"`, '200|301|302|303|307|308')}fi
+${httpCodeSnippet(webProbe, '200|301|302|303|307|308')}PAGE=$(curl -k -s --max-time 20 ${webProbe} || true)
+if ! printf '%s' "$PAGE" | grep -qi 'pterodactyl'; then echo "La page du panel Pterodactyl n’est pas servie par Nginx (site par défaut ?)." >&2; exit 1; fi
 echo "Panel opérationnel."
 `,
     verify: 'systemctl is-active --quiet pteroq.service'
@@ -274,7 +276,8 @@ export const pterodactylInstaller: InstallerModule = {
   async validateRequirements(ctx: InstallerContext): Promise<PreflightResult> {
     const facts = await collectHost(ctx)
     const p = ctx.params
-    const ssl = p.ssl === 'true'
+    const access = resolveAccess(p, 'domain')
+    const { freePorts, reusableNginxPorts } = accessHostPorts(access, [80])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu'],
       versions: { ubuntu: ['22.04', '24.04'] },
@@ -283,15 +286,11 @@ export const pterodactylInstaller: InstallerModule = {
       recRamMb: 4096,
       minDiskGb: 8,
       systemd: true,
-      freePorts: ssl ? [80, 443] : [80]
+      freePorts,
+      ...(reusableNginxPorts ? { reusableNginxPorts } : {})
     })
     if (!/^v\d+\.\d+\.\d+$/.test(ctx.version)) checks.push(check('Version Pterodactyl', false, `Version invalide : ${ctx.version}`))
-    if (ssl) {
-      const e = validateEmail(p.ssl_email ?? '')
-      checks.push(check('E-mail Let’s Encrypt', !e, e ?? p.ssl_email))
-    }
-    const edom = validateDomain(p.domain ?? '')
-    checks.push(check('Domaine du panel', !edom, edom ?? p.domain))
+    for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine du panel', false, e))
     const ea = validateEmail(p.admin_email ?? '')
     checks.push(check('E-mail administrateur', !ea, ea ?? 'Renseignez un e-mail valide.'))
     const eu = validateUnixUser(p.admin_username ?? '')
@@ -307,28 +306,39 @@ export const pterodactylInstaller: InstallerModule = {
 
   generatePlan(ctx: InstallerContext): PlanResult {
     const p = ctx.params
-    const ssl = p.ssl === 'true'
     if (!/^v\d+\.\d+\.\d+$/.test(ctx.version)) throw new Error('Version Pterodactyl invalide.')
+    const access = resolveAccess(p, 'domain')
+    if (access.errors.length) throw new Error(access.errors[0])
     const e1 = validateEmail(p.admin_email ?? '') ?? validateUnixUser(p.admin_username ?? '') ?? validateAppPassword(p.admin_password ?? '') ?? validateSqlPassword(p.db_password ?? '')
     if (e1) throw new Error(e1)
-    if (validateDomain(p.domain ?? '')) throw new Error('Domaine invalide.')
-    if (ssl && validateEmail(p.ssl_email ?? '')) throw new Error('E-mail Let’s Encrypt requis pour activer HTTPS.')
     if (!NAME_RE.test(p.admin_first_name ?? '') || !NAME_RE.test(p.admin_last_name ?? '')) throw new Error('Prénom ou nom administrateur invalide.')
-    const scheme = ssl ? 'https' : 'http'
+    const ssl = access.ssl
+    const safeHost = !validateHost(ctx.vps.host.trim()) ? ctx.vps.host.trim() : 'localhost'
+    const baseUrl = accessUrl(access, { host: safeHost })
+    const serverName = access.mode === 'domain' ? access.domain : '_'
+    const webProbe =
+      access.mode === 'domain'
+        ? ssl
+          ? `--resolve "${access.domain}:443:127.0.0.1" "https://${access.domain}/"`
+          : `-H "Host: ${access.domain}" "http://127.0.0.1/"`
+        : `"http://127.0.0.1/"`
     return {
-      steps: buildPanelSteps(ctx.version, ssl),
+      steps: buildPanelSteps(ctx.version, ssl, baseUrl, serverName, webProbe),
       meta: {
         units: ['nginx', 'php8.3-fpm', 'mariadb', 'redis-server', 'pteroq'],
         supportsUpdate: false,
         uninstallable: false,
         result: {
-          url: `${scheme}://${p.domain}`,
-          adminUrl: `${scheme}://${p.domain}/admin`,
+          url: baseUrl,
+          adminUrl: `${baseUrl}/admin`,
           email: p.admin_email,
           username: p.admin_username,
           version: ctx.version,
           notes: [
             'Pterodactyl utilise MariaDB (base « panel », utilisateur « pterodactyl »), Redis, PHP 8.3, Nginx, le worker pteroq et le cron.',
+            access.mode === 'domain'
+              ? `Accès par le domaine ${access.domain}${ssl ? ' avec HTTPS Let’s Encrypt.' : ' en HTTP.'}`
+              : 'Accès direct par l’adresse IP du VPS sur le port 80 (aucun domaine requis).',
             'Étape suivante : créez un nœud dans le panel (Admin → Nodes) puis installez Pterodactyl Wings avec l’ID et le jeton du nœud.'
           ]
         }
@@ -338,10 +348,14 @@ export const pterodactylInstaller: InstallerModule = {
 
   async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
     const p = ctx.params
-    const ssl = p.ssl === 'true'
-    const codeCmd = ssl
-      ? `curl -k -s -o /dev/null -w '%{http_code}' --max-time 20 --resolve ${p.domain}:443:127.0.0.1 https://${p.domain}/`
-      : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'Host: ${p.domain}' http://127.0.0.1/`
+    const access = resolveAccess(p, 'domain')
+    const scheme = access.ssl ? 'https' : 'http'
+    const codeCmd =
+      access.mode === 'domain'
+        ? access.ssl
+          ? `curl -k -s -o /dev/null -w '%{http_code}' --max-time 20 --resolve ${access.domain}:443:127.0.0.1 https://${access.domain}/`
+          : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'Host: ${access.domain}' http://127.0.0.1/`
+        : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 http://127.0.0.1/`
     const res = await ctx.exec(
       `echo "UNITS=$(systemctl is-active nginx php8.3-fpm mariadb redis-server pteroq 2>/dev/null | tr '\\n' ',' || true)"; echo "VERSION=$(cd /var/www/pterodactyl && sudo -u www-data php artisan --version 2>/dev/null | head -n 1 || true)"; echo "HTTP=$(${codeCmd} || true)"; echo "CRON=$(test -f /etc/cron.d/pterodactyl && echo ok || echo absent)"`,
       { sudo: true }
@@ -354,20 +368,23 @@ export const pterodactylInstaller: InstallerModule = {
     const units = (vals.UNITS ?? '').split(',').filter(Boolean)
     const allActive = units.length === 5 && units.every((u) => u === 'active')
     const httpOk = /^(200|301|302|303|307|308)$/.test(vals.HTTP ?? '')
+    const accessLabel = access.mode === 'domain' ? `Accès ${scheme}://${access.domain}` : 'Accès http://127.0.0.1/'
     const checks = [
       { label: 'Services (Nginx, PHP-FPM, MariaDB, Redis, pteroq)', status: allActive ? ('ok' as const) : ('error' as const), detail: units.join(', ') || 'aucun' },
       { label: 'Application Pterodactyl', status: vals.VERSION ? ('ok' as const) : ('error' as const), detail: vals.VERSION },
-      { label: `Accès ${ssl ? 'https' : 'http'}://${p.domain}`, status: httpOk ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.HTTP}` },
+      { label: accessLabel, status: httpOk ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.HTTP}` },
       { label: 'Tâche Cron', status: vals.CRON === 'ok' ? ('ok' as const) : ('error' as const) }
     ]
     return { ok: checks.every((c) => c.status === 'ok'), checks, version: ctx.version }
   },
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
-    const ssl = ctx.params.ssl === 'true'
+    const access = resolveAccess(ctx.params, 'domain')
+    const safeHost = !validateHost(ctx.vps.host.trim()) ? ctx.vps.host.trim() : 'localhost'
+    const baseUrl = accessUrl(access, { host: safeHost })
     return {
-      url: `${ssl ? 'https' : 'http'}://${ctx.params.domain}`,
-      adminUrl: `${ssl ? 'https' : 'http'}://${ctx.params.domain}/admin`,
+      url: baseUrl,
+      adminUrl: `${baseUrl}/admin`,
       username: ctx.params.admin_username,
       email: ctx.params.admin_email,
       version: verify?.version ?? ctx.version,

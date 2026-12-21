@@ -1,19 +1,27 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import {
+  accessHostPorts,
   check,
   collectHost,
   composeDeployScript,
   composeUninstallStep,
   dockerInstallStep,
+  domainProxySteps,
+  domainProxyUninstallSteps,
   evaluateHost,
   makePreflight
 } from '../../src/main/deployment/installerKit'
-import { validateComposeSecret, validateDomain, validateHost, validatePort, validateUnixUser } from '../../src/shared/validators'
+import { accessModeField, accessUnits, accessUrl, domainAccessCheck, domainField, domainProbeCapture, resolveAccess, sslEmailField, sslField } from '../../src/shared/access'
+import { validateComposeSecret, validateHost, validatePort, validateUnixUser } from '../../src/shared/validators'
 
 const DIR = '/opt/nextcloud'
 
 const fields: ParamField[] = [
+  accessModeField('ip', 'Accès direct par IP et port, ou par un sous-domaine derrière Nginx (HTTPS Let’s Encrypt facultatif).'),
+  domainField('cloud.mondomaine.fr', 'Requis en mode sous-domaine : Nginx relaie le domaine vers Nextcloud (127.0.0.1:port) et le domaine est ajouté aux domaines de confiance.'),
+  sslField('true'),
+  sslEmailField(),
   { key: 'port', label: 'Port web de Nextcloud', type: 'number', default: '8080', min: 1, max: 65535, group: 'general' },
   {
     key: 'admin_user',
@@ -44,18 +52,11 @@ const fields: ParamField[] = [
     group: 'database',
     validate: 'compose_secret',
     help: 'Utilisé pour le compte root MariaDB et le compte « nextcloud » (base interne au réseau Docker, non exposée).'
-  },
-  {
-    key: 'domain',
-    label: 'Domaine (facultatif)',
-    type: 'domain',
-    group: 'domain',
-    placeholder: 'cloud.mondomaine.fr',
-    help: 'Ajouté aux domaines de confiance de Nextcloud (accès via un reverse proxy HTTPS). L’adresse du VPS est toujours ajoutée.'
   }
 ]
 
 // Official Nextcloud stack (nextcloud/docker examples): nextcloud:apache + mariadb:lts + redis:alpine + cron.
+// The web port is published on all interfaces in IP mode and on 127.0.0.1 only in domain mode (Nginx proxy).
 const COMPOSE = `services:
   db:
     image: mariadb:lts
@@ -81,7 +82,7 @@ const COMPOSE = `services:
       - db
       - redis
     ports:
-      - "\${NX_PORT}:80"
+      - "\${NX_BIND_IP}:\${NX_PORT}:80"
     environment:
       MYSQL_HOST: "db"
       MYSQL_DATABASE: "nextcloud"
@@ -134,6 +135,8 @@ export const nextcloudInstaller: InstallerModule = {
     const p = ctx.params
     const port = Number(p.port || '8080')
     const portErr = validatePort(port)
+    const access = resolveAccess(p, 'ip')
+    const { freePorts, reusableNginxPorts } = accessHostPorts(access, portErr ? [] : [port])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian', 'almalinux', 'rocky', 'fedora'],
       archs: ['x86_64', 'aarch64'],
@@ -141,7 +144,8 @@ export const nextcloudInstaller: InstallerModule = {
       recRamMb: 2048,
       minDiskGb: 4,
       systemd: true,
-      freePorts: portErr ? [] : [port]
+      freePorts,
+      ...(reusableNginxPorts ? { reusableNginxPorts } : {})
     })
     if (portErr) checks.push(check('Port', false, portErr))
     const eu = validateUnixUser(p.admin_user ?? '')
@@ -150,10 +154,7 @@ export const nextcloudInstaller: InstallerModule = {
     checks.push(check('Mot de passe administrateur', !ep, ep ?? 'Format valide'))
     const ed = validateComposeSecret(p.db_password ?? '')
     checks.push(check('Mot de passe de la base', !ed, ed ?? 'Format valide'))
-    if (p.domain) {
-      const e = validateDomain(p.domain)
-      checks.push(check('Domaine', !e, e ?? p.domain))
-    }
+    for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine', false, e))
     return makePreflight(checks)
   },
 
@@ -169,11 +170,10 @@ export const nextcloudInstaller: InstallerModule = {
     if (ep) throw new Error(ep)
     const ed = validateComposeSecret(p.db_password ?? '')
     if (ed) throw new Error(ed)
-    const domain = (p.domain ?? '').trim()
-    if (domain) {
-      const e = validateDomain(domain)
-      if (e) throw new Error(e)
-    }
+    const access = resolveAccess(p, 'ip')
+    if (access.errors.length) throw new Error(access.errors[0])
+    const domain = access.domain
+    const ssl = access.ssl
     const safeHost = !validateHost(ctx.vps.host) ? ctx.vps.host.trim() : ''
     const trusted = [safeHost, domain].filter(Boolean).join(' ')
 
@@ -188,13 +188,14 @@ export const nextcloudInstaller: InstallerModule = {
           composeYaml: COMPOSE,
           envLines: [
             'NX_PORT=$NX_PORT',
+            'NX_BIND_IP=$NX_BIND_IP',
             'NX_DB_PASSWORD=$NX_DB_PASSWORD',
             'NX_ADMIN_USER=$NX_ADMIN_USER',
             'NX_ADMIN_PASSWORD=$NX_ADMIN_PASSWORD',
             'NX_TRUSTED_DOMAINS=$NX_TRUSTED_DOMAINS'
           ]
         }),
-        env: { NX_TRUSTED_DOMAINS: trusted },
+        env: { NX_TRUSTED_DOMAINS: trusted, NX_BIND_IP: access.mode === 'domain' ? '127.0.0.1' : '0.0.0.0' },
         verify: `docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --format '{{.Name}} {{.State}}'`
       },
       {
@@ -215,12 +216,33 @@ echo "Nextcloud opérationnel sur le port $NX_PORT."
       }
     ]
 
-    const scheme = domain ? 'https' : 'http'
-    const url = domain ? `https://${domain}` : `http://${ctx.vps.host}:${port}`
+    if (domain) {
+      steps.push({
+        id: 'proxy_config',
+        title: 'Configuration du proxy de confiance Nextcloud',
+        description: 'Déclare le réseau Docker comme proxy de confiance pour que Nextcloud reconnaisse le domaine et HTTPS',
+        script: `for i in $(seq 1 20); do
+  if docker exec -u www-data nx-nextcloud php /var/www/html/occ status --no-warnings 2>/dev/null | grep -q 'installed: true'; then break; fi
+  sleep 3
+done
+docker exec -u www-data nx-nextcloud php /var/www/html/occ config:system:set trusted_proxies 0 --value='172.16.0.0/12' >/dev/null
+docker exec -u www-data nx-nextcloud php /var/www/html/occ config:system:set trusted_proxies 1 --value='127.0.0.1' >/dev/null
+if [ "$NX_SSL" = "true" ]; then
+  docker exec -u www-data nx-nextcloud php /var/www/html/occ config:system:set overwriteprotocol --value='https' >/dev/null
+  docker exec -u www-data nx-nextcloud php /var/www/html/occ config:system:set overwrite.cli.url --value="https://$NX_DOMAIN" >/dev/null
+fi
+echo "Proxy de confiance configuré."
+`,
+        verify: `docker exec -u www-data nx-nextcloud php /var/www/html/occ config:system:get trusted_proxies | sed -n '1,3p'`
+      })
+      steps.push(...domainProxySteps(access, { slug: 'nx-nextcloud', upstream: 'http://127.0.0.1:$NX_PORT', clientMaxBodySize: '10g', path: '/status.php', allowed: '200' }))
+    }
+
+    const url = accessUrl(access, { host: ctx.vps.host, port })
     return {
       steps,
       meta: {
-        units: ['docker'],
+        units: accessUnits(access, ['docker']),
         composeDir: DIR,
         supportsUpdate: false,
         uninstallable: true,
@@ -234,8 +256,8 @@ echo "Nextcloud opérationnel sur le port $NX_PORT."
             `Premier démarrage : 2 à 5 minutes (installation automatique de Nextcloud, MariaDB et Redis).`,
             `Domaines de confiance : ${trusted || 'adresse du VPS'}.`,
             domain
-              ? 'Le domaine est déclaré dans NEXTCLOUD_TRUSTED_DOMAINS : placez un reverse proxy HTTPS devant le port choisi.'
-              : 'Accès direct en HTTP par IP et port : configurez un reverse proxy HTTPS (Caddy, Traefik, Nginx Proxy Manager) avant un usage public.',
+              ? `Nginx relaie ${url} vers http://127.0.0.1:${port} (le port ${port} n’est plus publié que sur 127.0.0.1).${ssl ? ' Certificat Let’s Encrypt installé par Certbot (renouvellement automatique).' : ''}`
+              : 'Accès direct en HTTP par IP et port : choisissez le mode « Sous-domaine ou domaine » pour Nginx et HTTPS.',
             'Données persistantes : volumes Docker db_data et nextcloud_data (supprimés à la désinstallation). Le conteneur cron exécute les tâches planifiées officielles.'
           ]
         }
@@ -244,10 +266,13 @@ echo "Nextcloud opérationnel sur le port $NX_PORT."
   },
 
   async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
-    const portNum = Number(ctx.params.port || '8080')
+    const p = ctx.params
+    const portNum = Number(p.port || '8080')
     const port = Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : 8080
+    const access = resolveAccess(p, 'ip')
+    const webOut = domainProbeCapture(access, '/status.php')
     const res = await ctx.exec(
-      `echo "RUNNING=$(docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --status running -q 2>/dev/null | wc -l)"; echo "STATUS=$(curl -fsS --max-time 15 http://127.0.0.1:${port}/status.php 2>/dev/null | tr -d '\\n\\r' || true)"`
+      `echo "RUNNING=$(docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --status running -q 2>/dev/null | wc -l)"; echo "STATUS=$(curl -fsS --max-time 15 http://127.0.0.1:${port}/status.php 2>/dev/null | tr -d '\\n\\r' || true)"${webOut}`
     )
     const vals: Record<string, string> = {}
     for (const line of res.stdout.split('\n')) {
@@ -265,13 +290,15 @@ echo "Nextcloud opérationnel sur le port $NX_PORT."
         detail: installed ? `Nextcloud ${version ?? ''}`.trim() : status || 'Aucune réponse'
       }
     ]
+    const domainCheck = domainAccessCheck(access, vals.WEB, '200')
+    if (domainCheck) checks.push(domainCheck)
     return { ok: checks.every((c) => c.status === 'ok'), checks, version: version ?? ctx.version }
   },
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
-    const domain = (ctx.params.domain ?? '').trim()
+    const access = resolveAccess(ctx.params, 'ip')
     const port = ctx.params.port || '8080'
-    const url = domain ? `https://${domain}` : `http://${ctx.vps.host}:${port}`
+    const url = accessUrl(access, { host: ctx.vps.host, port })
     return {
       url,
       adminUrl: `${url}/login`,
@@ -281,7 +308,8 @@ echo "Nextcloud opérationnel sur le port $NX_PORT."
     }
   },
 
-  async uninstall() {
-    return [composeUninstallStep(DIR)]
+  async uninstall(ctx: InstallerContext) {
+    const access = resolveAccess(ctx.params, 'ip')
+    return [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-nextcloud')]
   }
 }

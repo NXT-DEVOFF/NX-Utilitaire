@@ -6,8 +6,9 @@ import path from 'path'
 import { CATALOG, SOFTWARE_BY_ID } from '../src/shared/catalog'
 import { listInstallers, getInstaller } from '../src/main/deployment/registry'
 import { normalizeParams } from '../src/main/deployment/engine'
-import { httpCodeSnippet } from '../src/main/deployment/installerKit'
+import { accessHostPorts, collectHost, domainProxySteps, domainProxyUninstallSteps, evaluateHost, httpCodeSnippet } from '../src/main/deployment/installerKit'
 import { validateParams, secretFieldKeys } from '../src/shared/validators'
+import { ACCESS_HIDDEN_IN_IP_MODE, accessMode, accessModeField, accessUnits, accessUrl, domainAccessCheck, domainProbeArgs, domainProbeCapture, isFieldVisible, resolveAccess, urlHost } from '../src/shared/access'
 import { parseMetrics, parseOsRelease, parsePorts } from '../src/main/ssh/vpsService'
 import type { InstallerContext } from '../src/shared/interfaces/installer'
 
@@ -212,7 +213,8 @@ describe('Plans d’installation', () => {
 
   it('FeatherPanel : voie Docker officielle (Compose de la branche main, .env documenté, port 4831)', async () => {
     const installer = getInstaller('featherpanel')
-    const plan = await installer.generatePlan(dummyCtx(sampleParams('featherpanel'), 'stable'))
+    const domainParams = { ...sampleParams('featherpanel'), access_mode: 'domain' }
+    const plan = await installer.generatePlan(dummyCtx(domainParams, 'stable'))
     const script = plan.steps.map((s) => s.script).join('\n')
     expect(script).toContain('https://raw.githubusercontent.com/MythicalLTD/FeatherPanel/main/docker-compose.yml')
     expect(script).toContain('MARIADB_ROOT_PASSWORD=featherpanel_root')
@@ -265,14 +267,14 @@ describe('Plans d’installation', () => {
     expect(direct.meta.units).toEqual(['docker'])
 
     // Domaine sans HTTPS : Nginx en HTTP uniquement, pas de Certbot.
-    const httpProxy = await installer.generatePlan(dummyCtx({ ...sampleParams('featherpanel'), ssl: 'false' }, 'stable'))
+    const httpProxy = await installer.generatePlan(dummyCtx({ ...domainParams, ssl: 'false' }, 'stable'))
     expect(httpProxy.steps.map((s) => s.id)).toEqual(['docker', 'deploy', 'verify', 'nginx', 'web'])
     expect(httpProxy.meta.result?.url).toBe('http://panel.example.com')
 
     // Règles : HTTPS exige un domaine et un e-mail ; domaine invalide refusé.
-    expect(() => installer.generatePlan(dummyCtx({ ...sampleParams('featherpanel'), domain: '' }, 'stable'))).toThrow(/domaine est requis/)
-    expect(() => installer.generatePlan(dummyCtx({ ...sampleParams('featherpanel'), ssl_email: '' }, 'stable'))).toThrow(/E-mail Let’s Encrypt/)
-    expect(() => installer.generatePlan(dummyCtx({ ...sampleParams('featherpanel'), domain: 'pas un domaine' }, 'stable'))).toThrow(/Domaine/)
+    expect(() => installer.generatePlan(dummyCtx({ ...domainParams, domain: '' }, 'stable'))).toThrow(/domaine est requis/)
+    expect(() => installer.generatePlan(dummyCtx({ ...domainParams, ssl_email: '' }, 'stable'))).toThrow(/E-mail Let’s Encrypt/)
+    expect(() => installer.generatePlan(dummyCtx({ ...domainParams, domain: 'pas un domaine' }, 'stable'))).toThrow(/Domaine/)
     // Version unique documentée : tout autre canal est refusé.
     expect(() => installer.generatePlan(dummyCtx(sampleParams('featherpanel'), 'v9.9.9'))).toThrow(/Version FeatherPanel/)
     // Un secret avec un caractère interdit ($ ou espace) est refusé.
@@ -283,7 +285,7 @@ describe('Plans d’installation', () => {
     const installer = getInstaller('featherpanel')
     let captured = ''
     const ctx: InstallerContext = {
-      ...dummyCtx(sampleParams('featherpanel'), 'stable'),
+      ...dummyCtx({ ...sampleParams('featherpanel'), access_mode: 'domain' }, 'stable'),
       exec: async (cmd: string) => {
         captured = cmd
         return { code: 0, stdout: 'RUNNING=4\nHTTP=200\nCOMPOSE=ok\nNGINX=active\nWEB=200\n', stderr: '' }
@@ -312,7 +314,7 @@ describe('Plans d’installation', () => {
     // Un domaine invalide fourni directement n’est jamais interpolé dans la commande.
     let badCmd = ''
     const badCtx: InstallerContext = {
-      ...dummyCtx({ ...sampleParams('featherpanel'), domain: "x'; rm -rf / #" }, 'stable'),
+      ...dummyCtx({ ...sampleParams('featherpanel'), access_mode: 'domain', domain: "x'; rm -rf / #" }, 'stable'),
       exec: async (cmd: string) => {
         badCmd = cmd
         return { code: 0, stdout: 'RUNNING=2\nHTTP=200\nCOMPOSE=ok\n', stderr: '' }
@@ -326,7 +328,7 @@ describe('Plans d’installation', () => {
 
   it('FeatherPanel : la désinstallation retire aussi la configuration Nginx si un domaine était utilisé', async () => {
     const installer = getInstaller('featherpanel')
-    const withDomain = await installer.uninstall!(dummyCtx(sampleParams('featherpanel'), 'stable'))
+    const withDomain = await installer.uninstall!(dummyCtx({ ...sampleParams('featherpanel'), access_mode: 'domain' }, 'stable'))
     expect(withDomain.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx'])
     expect(withDomain[1].script).toContain('/etc/nginx/sites-enabled/featherpanel.conf')
     expect(withDomain[1].script).toContain('nginx -t && systemctl reload nginx')
@@ -441,19 +443,23 @@ describe('Plans d’installation', () => {
   it('chaque variable NX_* utilisée par une étape est fournie par un paramètre, NX_VERSION ou step.env', async () => {
     // Les scripts distants tournent avec `set -u` : une variable NX_* non fournie fait échouer le déploiement.
     for (const installer of installers) {
-      const params = sampleParams(installer.id)
+      const base = sampleParams(installer.id)
       const version = SAMPLE_VERSION[installer.id]
-      const plan = await installer.generatePlan(dummyCtx(params, version))
-      const paramVars = new Set(Object.keys(params).map((k) => `NX_${k.toUpperCase()}`))
-      for (const step of plan.steps) {
-        const text = `${step.script}\n${step.verify ?? ''}`
-        // Variables assigned in the generated .env heredoc (e.g. NX_HOSTNAME=... computed at plan time)
-        // are resolved by docker compose, not by the shell.
-        const assigned = new Set([...text.matchAll(/^NX_([A-Z0-9_]+)=/gm)].map((m) => `NX_${m[1]}`))
-        const provided = new Set([...paramVars, 'NX_VERSION', ...Object.keys(step.env ?? {}), ...assigned])
-        for (const m of text.matchAll(/\$\{?NX_([A-Z0-9_]+)/g)) {
-          const name = `NX_${m[1]}`
-          expect(provided.has(name), `${installer.id}:${step.id} référence $${name} non fourni`).toBe(true)
+      const modes = installer.fields.some((f) => f.key === 'access_mode') ? ['ip', 'domain'] : ['']
+      for (const mode of modes) {
+        const params = mode ? { ...base, access_mode: mode } : base
+        const plan = await installer.generatePlan(dummyCtx(params, version))
+        const paramVars = new Set(Object.keys(params).map((k) => `NX_${k.toUpperCase()}`))
+        for (const step of plan.steps) {
+          const text = `${step.script}\n${step.verify ?? ''}`
+          // Variables assigned in the generated .env heredoc (e.g. NX_HOSTNAME=... computed at plan time)
+          // are resolved by docker compose, not by the shell.
+          const assigned = new Set([...text.matchAll(/^NX_([A-Z0-9_]+)=/gm)].map((m) => `NX_${m[1]}`))
+          const provided = new Set([...paramVars, 'NX_VERSION', ...Object.keys(step.env ?? {}), ...assigned])
+          for (const m of text.matchAll(/\$\{?NX_([A-Z0-9_]+)/g)) {
+            const name = `NX_${m[1]}`
+            expect(provided.has(name), `${installer.id}:${mode || 'défaut'}:${step.id} référence $${name} non fourni`).toBe(true)
+          }
         }
       }
     }
@@ -484,21 +490,25 @@ describe('Vérifications finales (verifyInstallation)', () => {
   it('aucune vérification finale ne dépend de variables NX_* (absentes des commandes brutes)', async () => {
     for (const installer of installers) {
       if (!installer.verifyInstallation) continue
-      const commands: string[] = []
-      const ctx: InstallerContext = {
-        ...dummyCtx(sampleParams(installer.id), SAMPLE_VERSION[installer.id] ?? 'latest'),
-        exec: async (cmd: string) => {
-          commands.push(cmd)
-          return { code: 0, stdout: '', stderr: '' }
+      const base = sampleParams(installer.id)
+      const modes = installer.fields.some((f) => f.key === 'access_mode') ? ['ip', 'domain'] : ['']
+      for (const mode of modes) {
+        const commands: string[] = []
+        const ctx: InstallerContext = {
+          ...dummyCtx(mode ? { ...base, access_mode: mode } : base, SAMPLE_VERSION[installer.id] ?? 'latest'),
+          exec: async (cmd: string) => {
+            commands.push(cmd)
+            return { code: 0, stdout: '', stderr: '' }
+          }
         }
+        try {
+          await installer.verifyInstallation(ctx)
+        } catch {
+          // The result is irrelevant here: only the generated commands matter.
+        }
+        expect(commands.length, `${installer.id} n’a exécuté aucune commande`).toBeGreaterThan(0)
+        for (const c of commands) expect(c, `${installer.id} verifyInstallation (${mode || 'défaut'})`).not.toMatch(/\$NX_[A-Z0-9_]+/)
       }
-      try {
-        await installer.verifyInstallation(ctx)
-      } catch {
-        // The result is irrelevant here: only the generated commands matter.
-      }
-      expect(commands.length, `${installer.id} n’a exécuté aucune commande`).toBeGreaterThan(0)
-      for (const c of commands) expect(c, `${installer.id} verifyInstallation`).not.toMatch(/\$NX_[A-Z0-9_]+/)
     }
   })
 
@@ -589,7 +599,7 @@ describe('Nouveaux services (installateurs réels)', () => {
 
   it('Adminer : fichier PHP unique officiel, Nginx + PHP-FPM, authentification HTTP et HTTPS facultatif', async () => {
     const installer = getInstaller('adminer')
-    const params = sampleParams('adminer')
+    const params = { ...sampleParams('adminer'), access_mode: 'domain' }
     const plan = await installer.generatePlan(dummyCtx(params, '6.3.3'))
     const script = plan.steps.map((s) => s.script).join('\n')
     expect(script).toContain('https://github.com/vrana/adminer/releases/download/v${ADMINER_VERSION}/adminer-${ADMINER_VERSION}.php')
@@ -598,7 +608,7 @@ describe('Nouveaux services (installateurs réels)', () => {
     expect(script).toContain('fastcgi_pass unix:/run/php/php${PHP_VER}-fpm.sock;')
     expect(plan.steps.map((s) => s.id)).toContain('ssl')
     // Sans domaine : pas de Certbot, Nginx répond sur le port choisi avec server_name _.
-    const noDomain = { ...params, domain: '', ssl: 'false', ssl_email: '', port: '8085' }
+    const noDomain = { ...params, access_mode: 'ip', domain: '', ssl: 'false', ssl_email: '', port: '8085' }
     const direct = await installer.generatePlan(dummyCtx(noDomain, '6.3.3'))
     expect(direct.steps.some((s) => s.id === 'ssl')).toBe(false)
     const directScript = direct.steps.map((s) => s.script).join('\n')
@@ -639,7 +649,7 @@ describe('Nouveaux services (installateurs réels)', () => {
 
   it('Caddy : dépôt APT officiel, Caddyfile statique ou proxy inverse avec HTTPS automatique par domaine', async () => {
     const installer = getInstaller('caddy')
-    const plan = await installer.generatePlan(dummyCtx(sampleParams('caddy'), 'stable'))
+    const plan = await installer.generatePlan(dummyCtx({ ...sampleParams('caddy'), access_mode: 'domain' }, 'stable'))
     const script = plan.steps.map((s) => s.script).join('\n')
     expect(script).toContain('https://dl.cloudsmith.io/public/caddy/stable/gpg.key')
     expect(script).toContain('https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt')
@@ -650,7 +660,7 @@ describe('Nouveaux services (installateurs réels)', () => {
     expect(plan.meta.result?.url).toBe('https://panel.example.com')
     expect(plan.meta.units).toEqual(['caddy'])
     // Sans domaine ni proxy : site statique en HTTP sur le port choisi.
-    const direct = await installer.generatePlan(dummyCtx({ ...sampleParams('caddy'), domain: '', ssl_email: '', port: '8088' }, 'stable'))
+    const direct = await installer.generatePlan(dummyCtx({ ...sampleParams('caddy'), access_mode: 'ip', domain: '', ssl_email: '', port: '8088' }, 'stable'))
     expect(direct.meta.result?.url).toBe('http://203.0.113.10:8088')
     expect(direct.steps.map((s) => s.script).join('\n')).toContain('file_server')
     // Proxy inverse sans cible ou cible invalide : refusé.
@@ -724,7 +734,7 @@ describe('Nouveaux services (installateurs réels)', () => {
     const plan = await installer.generatePlan(dummyCtx(sampleParams('beszel'), 'latest'))
     const script = plan.steps.map((s) => s.script).join('\n')
     expect(script).toContain('image: henrygd/beszel:latest')
-    expect(script).toContain('"${NX_PORT}:8090"')
+    expect(script).toContain('"${NX_BIND_IP}:${NX_PORT}:8090"')
     expect(script).toContain('./beszel_data:/beszel_data')
     const res = await installer.verifyInstallation!({
       ...dummyCtx(sampleParams('beszel'), 'latest'),
@@ -740,7 +750,7 @@ describe('Nouveaux services (installateurs réels)', () => {
 
   it('Nextcloud : pile officielle apache + mariadb + redis + cron, domaines de confiance et statut installé', async () => {
     const installer = getInstaller('nextcloud')
-    const params = sampleParams('nextcloud')
+    const params = { ...sampleParams('nextcloud'), access_mode: 'domain' }
     const plan = await installer.generatePlan(dummyCtx(params, 'latest'))
     const deploy = plan.steps.find((s) => s.id === 'deploy')!
     expect(deploy.script).toContain('image: nextcloud:apache')
@@ -758,14 +768,14 @@ describe('Nouveaux services (installateurs réels)', () => {
     expect(verifyStep).toContain('"installed"[[:space:]]*:[[:space:]]*true')
     expect(verifyStep).toContain('seq 1 80')
     expect(plan.meta.result?.url).toBe('https://panel.example.com')
-    const noDomain = await installer.generatePlan(dummyCtx({ ...params, domain: '' }, 'latest'))
+    const noDomain = await installer.generatePlan(dummyCtx({ ...params, access_mode: 'ip', domain: '' }, 'latest'))
     expect(noDomain.steps.find((s) => s.id === 'deploy')!.env?.NX_TRUSTED_DOMAINS).toBe('203.0.113.10')
     expect(noDomain.meta.result?.url).toBe('http://203.0.113.10:8080')
     const res = await installer.verifyInstallation!({
       ...dummyCtx(params, 'latest'),
       exec: async () => ({
         code: 0,
-        stdout: 'RUNNING=4\nSTATUS={"installed":true,"maintenance":false,"version":"33.0.0.1","versionstring":"33.0.0","edition":""}\n',
+        stdout: 'RUNNING=4\nSTATUS={"installed":true,"maintenance":false,"version":"33.0.0.1","versionstring":"33.0.0","edition":""}\nWEB=200\n',
         stderr: ''
       })
     })
@@ -773,7 +783,7 @@ describe('Nouveaux services (installateurs réels)', () => {
     expect(res.version).toBe('33.0.0')
     const notReady = await installer.verifyInstallation!({
       ...dummyCtx(params, 'latest'),
-      exec: async () => ({ code: 0, stdout: 'RUNNING=3\nSTATUS={"installed":false,"maintenance":false}\n', stderr: '' })
+      exec: async () => ({ code: 0, stdout: 'RUNNING=3\nSTATUS={"installed":false,"maintenance":false}\nWEB=200\n', stderr: '' })
     })
     expect(notReady.ok).toBe(false)
   })
@@ -912,8 +922,11 @@ describe('Nouveaux services (installateurs réels)', () => {
 
   it('GitLab CE : variables officielles GITLAB_ROOT_PASSWORD et external_url, ports 8929/2424, vérification de la page de connexion', async () => {
     const installer = getInstaller('gitlab')
+    // Mode par défaut : accès direct par adresse IP et port HTTP (external_url avec IP:port, NGINX interne sur le port HTTP).
     const params = sampleParams('gitlab')
+    expect(params.access_mode).toBe('ip')
     const plan = await installer.generatePlan(dummyCtx(params, 'latest'))
+    expect(plan.steps.map((s) => s.id)).toEqual(['docker', 'deploy', 'verify'])
     const deploy = plan.steps.find((s) => s.id === 'deploy')!.script
     expect(deploy).toContain('image: gitlab/gitlab-ce:latest')
     expect(deploy).toContain('GITLAB_ROOT_PASSWORD: "${NX_ROOT_PASSWORD}"')
@@ -922,11 +935,11 @@ describe('Nouveaux services (installateurs réels)', () => {
     // NGINX inside the container listens on the external_url port: HTTP mapping is port:port (official docs).
     expect(deploy).toContain('"${NX_HTTP_PORT}:${NX_HTTP_PORT}"')
     expect(deploy).toContain('"${NX_SSH_PORT}:22"')
-    expect(deploy).toContain('NX_EXTERNAL_URL=http://panel.example.com:8929')
-    expect(deploy).toContain('NX_HOSTNAME=panel.example.com')
+    expect(deploy).toContain('NX_EXTERNAL_URL=http://203.0.113.10:8929')
+    expect(deploy).toContain('NX_HOSTNAME=203.0.113.10')
     expect(deploy).toContain('shm_size: "256m"')
     expect(deploy).not.toContain('RootPass_2026')
-    expect(plan.meta.result?.url).toBe('http://panel.example.com:8929')
+    expect(plan.meta.result?.url).toBe('http://203.0.113.10:8929')
     expect(plan.meta.result?.username).toBe('root')
     const verifyStep = plan.steps.find((s) => s.id === 'verify')!.script
     expect(verifyStep).toContain('/users/sign_in')
@@ -944,10 +957,329 @@ describe('Nouveaux services (installateurs réels)', () => {
     })
     expect(res.ok).toBe(true)
     expect(res.version).toBe('19.6.3')
-    // Sans domaine : external_url avec l’adresse IP et le port HTTP.
-    const noDomain = await installer.generatePlan(dummyCtx({ ...params, domain: '' }, 'latest'))
-    expect(noDomain.steps.find((s) => s.id === 'deploy')!.script).toContain('NX_EXTERNAL_URL=http://203.0.113.10:8929')
-    expect(noDomain.meta.result?.url).toBe('http://203.0.113.10:8929')
+
+    // Mode sous-domaine : Nginx hôte + external_url sur le domaine + NGINX interne sur le port 80 (publié sur 127.0.0.1).
+    const domainParams = { ...params, access_mode: 'domain' }
+    const dom = await installer.generatePlan(dummyCtx(domainParams, 'latest'))
+    expect(dom.steps.map((s) => s.id)).toEqual(['docker', 'deploy', 'verify', 'proxy', 'ssl', 'web'])
+    expect(dom.meta.units).toEqual(['docker', 'nginx'])
+    expect(dom.meta.result?.url).toBe('https://panel.example.com')
+    expect(dom.meta.result?.adminUrl).toBe('https://panel.example.com/users/sign_in')
+    const domDeploy = dom.steps.find((s) => s.id === 'deploy')!.script
+    expect(domDeploy).toContain("external_url '${NX_EXTERNAL_URL}'")
+    expect(domDeploy).toContain("nginx['listen_port'] = 80")
+    expect(domDeploy).toContain("nginx['listen_https'] = false")
+    expect(domDeploy).toContain("letsencrypt['enable'] = false")
+    expect(domDeploy).toContain("nginx['proxy_set_headers']")
+    expect(domDeploy).toContain('"${NX_HTTP_BIND_IP}:${NX_HTTP_PORT}:80"')
+    expect(domDeploy).toContain('"${NX_SSH_PORT}:22"')
+    expect(domDeploy).toContain('NX_HTTP_BIND_IP=127.0.0.1')
+    expect(domDeploy).toContain('NX_EXTERNAL_URL=https://panel.example.com')
+    expect(domDeploy).toContain('NX_HOSTNAME=panel.example.com')
+    const proxy = dom.steps.find((s) => s.id === 'proxy')!.script
+    expect(proxy).toContain('/etc/nginx/sites-available/nx-gitlab.conf')
+    expect(proxy).toContain('server_name ${NX_DOMAIN};')
+    expect(proxy).toContain('proxy_pass http://127.0.0.1:$NX_HTTP_PORT;')
+    expect(dom.steps.find((s) => s.id === 'ssl')!.script).toContain('certbot --nginx')
+    const web = dom.steps.find((s) => s.id === 'web')!.script
+    expect(web).toContain('--resolve "panel.example.com:443:127.0.0.1" "https://panel.example.com/users/sign_in"')
+
+    // Domaine sans HTTPS : Nginx en HTTP, pas de Certbot, en-têtes proxy HTTPS absents.
+    const domHttp = await installer.generatePlan(dummyCtx({ ...domainParams, ssl: 'false' }, 'latest'))
+    expect(domHttp.steps.map((s) => s.id)).toEqual(['docker', 'deploy', 'verify', 'proxy', 'web'])
+    expect(domHttp.meta.result?.url).toBe('http://panel.example.com')
+    expect(domHttp.steps.find((s) => s.id === 'deploy')!.script).not.toContain("nginx['proxy_set_headers']")
+    expect(domHttp.steps.find((s) => s.id === 'web')!.script).toContain('-H "Host: panel.example.com" "http://127.0.0.1/users/sign_in"')
+
+    // Règles du mode sous-domaine : domaine requis et valide, e-mail requis si HTTPS.
+    expect(() => installer.generatePlan(dummyCtx({ ...domainParams, domain: '' }, 'latest'))).toThrow(/domaine est requis/)
+    expect(() => installer.generatePlan(dummyCtx({ ...domainParams, domain: 'pas un domaine' }, 'latest'))).toThrow(/Domaine/)
+    expect(() => installer.generatePlan(dummyCtx({ ...domainParams, ssl_email: '' }, 'latest'))).toThrow(/E-mail Let’s Encrypt/)
+
+    // Vérification finale en mode sous-domaine : sonde locale du domaine (WEB=200) en plus des contrôles internes.
+    let domCmd = ''
+    const domRes = await installer.verifyInstallation!({
+      ...dummyCtx(domainParams, 'latest'),
+      exec: async (cmd: string) => {
+        domCmd = cmd
+        return { code: 0, stdout: 'RUNNING=1\nHTTP=200\nPAGE=3\nSSH=1\nMANIFEST=gitlab-ce 19.6.3\nWEB=200\n', stderr: '' }
+      }
+    })
+    expect(domRes.ok).toBe(true)
+    expect(domRes.checks.map((c) => c.label)).toContain('Accès par le domaine (https://panel.example.com)')
+    expect(domCmd).toContain('--resolve panel.example.com:443:127.0.0.1 https://panel.example.com/users/sign_in')
+
+    // Désinstallation : configuration Nginx retirée uniquement en mode sous-domaine.
+    const domUninstall = await installer.uninstall!(dummyCtx(domainParams, 'latest'))
+    expect(domUninstall.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx'])
+    expect(domUninstall[1].script).toContain('/etc/nginx/sites-enabled/nx-gitlab.conf')
+    const ipUninstall = await installer.uninstall!(dummyCtx(params, 'latest'))
+    expect(ipUninstall.map((s) => s.id)).toEqual(['uninstall'])
+  })
+})
+
+describe('Choix du mode d’accès (adresse IP ou sous-domaine)', () => {
+  const webInstallers = ['adminer', 'phpmyadmin', 'pterodactyl', 'featherpanel', 'nextcloud', 'caddy', 'portainer', 'uptime-kuma', 'grafana', 'prometheus', 'netdata', 'beszel', 'silo', 'gitea', 'gitlab']
+  const proxyInstallers = ['nextcloud', 'portainer', 'uptime-kuma', 'grafana', 'prometheus', 'netdata', 'beszel', 'silo', 'gitea', 'gitlab']
+
+  it('les deux modes génèrent des plans et des désinstallations bash valides', async () => {
+    for (const id of webInstallers) {
+      const installer = getInstaller(id)
+      expect(installer.fields.some((f) => f.key === 'access_mode'), `${id} propose le choix du mode d’accès`).toBe(true)
+      for (const mode of ['ip', 'domain'] as const) {
+        const params = { ...sampleParams(id), access_mode: mode }
+        if (mode === 'ip') Object.assign(params, { ssl: 'false' })
+        const plan = await installer.generatePlan(dummyCtx(params, SAMPLE_VERSION[id]))
+        expect(plan.steps.length).toBeGreaterThan(0)
+        for (const step of plan.steps) bashSyntaxCheck(step.script, `${id}:${mode}:${step.id}`)
+        if (installer.uninstall) {
+          const steps = await installer.uninstall(dummyCtx(params, SAMPLE_VERSION[id]))
+          for (const step of steps) bashSyntaxCheck(step.script, `${id}:${mode}:uninstall:${step.id}`)
+        }
+      }
+    }
+  })
+
+  it('en mode IP : aucun domaine requis, URL par adresse IP et aucun proxy Nginx', async () => {
+    for (const id of webInstallers) {
+      const installer = getInstaller(id)
+      const params = { ...sampleParams(id), access_mode: 'ip', domain: '', ssl: 'false', ssl_email: '' }
+      const plan = await installer.generatePlan(dummyCtx(params, SAMPLE_VERSION[id]))
+      const ids = plan.steps.map((s) => s.id)
+      expect(ids, id).not.toContain('web')
+      expect(ids, id).not.toContain('ssl')
+      expect(ids, id).not.toContain('proxy')
+      expect(plan.meta.result?.url, id).toMatch(/^https?:\/\/203\.0\.113\.10(:\d+)?$/)
+      const scripts = plan.steps.map((s) => s.script).join('\n')
+      expect(scripts, id).not.toContain('panel.example.com')
+      if (installer.uninstall) {
+        const uninstall = await installer.uninstall(dummyCtx(params, SAMPLE_VERSION[id]))
+        expect(uninstall.map((s) => s.id), id).not.toContain('uninstall-nginx')
+      }
+    }
+  })
+
+  it('en mode sous-domaine : proxy Nginx, HTTPS Let’s Encrypt et sonde du domaine sont planifiés', async () => {
+    for (const id of webInstallers) {
+      const installer = getInstaller(id)
+      const params = { ...sampleParams(id), access_mode: 'domain' }
+      const plan = await installer.generatePlan(dummyCtx(params, SAMPLE_VERSION[id]))
+      expect(plan.meta.result?.url, id).toBe('https://panel.example.com')
+      const ids = plan.steps.map((s) => s.id)
+      const scripts = plan.steps.map((s) => s.script).join('\n')
+      if (id === 'caddy') {
+        // Caddy gère lui-même le certificat Let’s Encrypt (aucune étape Certbot séparée).
+        expect(scripts, id).toContain('SITE_ADDR="$NX_DOMAIN"')
+        expect(scripts, id).toContain('email %s')
+        continue
+      }
+      expect(ids, id).toContain('ssl')
+      expect(scripts, id).toMatch(/certbot (certonly )?--nginx/)
+      if (proxyInstallers.includes(id)) {
+        expect(ids, id).toEqual(expect.arrayContaining(['proxy', 'ssl', 'web']))
+        expect(plan.meta.units, id).toEqual(['docker', 'nginx'])
+        expect(scripts, id).toContain(`/etc/nginx/sites-enabled/nx-${id}.conf`)
+        const uninstall = await installer.uninstall!(dummyCtx(params, SAMPLE_VERSION[id]))
+        expect(uninstall.map((s) => s.id), id).toEqual(['uninstall', 'uninstall-nginx'])
+        // Vérification finale : le domaine validé est interrogé localement.
+        let cmd = ''
+        await installer.verifyInstallation!({
+          ...dummyCtx(params, SAMPLE_VERSION[id]),
+          exec: async (c: string) => {
+            cmd = c
+            return { code: 0, stdout: 'WEB=200\n', stderr: '' }
+          }
+        })
+        expect(cmd, id).toContain('--resolve panel.example.com:443:127.0.0.1')
+        expect(cmd, id).toContain('https://panel.example.com')
+      }
+    }
+  })
+
+  it('un domaine absent ou invalide est refusé en mode sous-domaine, ignoré en mode IP', async () => {
+    for (const id of webInstallers) {
+      const installer = getInstaller(id)
+      const base = { ...sampleParams(id), access_mode: 'domain' }
+      expect(() => installer.generatePlan(dummyCtx({ ...base, domain: '' }, SAMPLE_VERSION[id])), id).toThrow(/domaine est requis/)
+      expect(() => installer.generatePlan(dummyCtx({ ...base, domain: 'pas un domaine' }, SAMPLE_VERSION[id])), id).toThrow(/Domaine/)
+      if (id === 'caddy') {
+        // Caddy obtient automatiquement le certificat dès qu’un domaine est fourni : seul un e-mail invalide est refusé.
+        expect(() => installer.generatePlan(dummyCtx({ ...base, ssl_email: 'pas-un-email' }, SAMPLE_VERSION[id])), id).toThrow(/e-mail/i)
+      } else {
+        expect(() => installer.generatePlan(dummyCtx({ ...base, ssl_email: '' }, SAMPLE_VERSION[id])), id).toThrow(/E-mail Let’s Encrypt/)
+      }
+      const ip = { ...sampleParams(id), access_mode: 'ip', domain: 'pas un domaine', ssl: 'true', ssl_email: '' }
+      expect(() => installer.generatePlan(dummyCtx(ip, SAMPLE_VERSION[id])), id).not.toThrow()
+    }
+  })
+
+  it('Nginx déjà en écoute : les ports 80/443 sont réutilisables (ss -p avec privilèges administrateur)', async () => {
+    const factsOut = [
+      '@@OSID@@', 'ubuntu|24.04|Ubuntu 24.04',
+      '@@ARCH@@', 'x86_64',
+      '@@MEM@@', '4194304',
+      '@@DISK@@', '52428800',
+      '@@INIT@@', 'systemd',
+      '@@PORTS@@', '80 443 ',
+      '@@LISTENERS@@',
+      '0.0.0.0:80|users:(("nginx",pid=101,fd=6))',
+      '[::]:443|users:(("nginx",pid=101,fd=7))',
+      '@@END@@'
+    ].join('\n')
+    let capturedOpts: { sudo?: boolean } | undefined
+    const ctx: InstallerContext = {
+      ...dummyCtx({}, 'latest'),
+      exec: async (_cmd: string, opts?: { sudo?: boolean }) => {
+        capturedOpts = opts
+        return { code: 0, stdout: factsOut, stderr: '' }
+      }
+    }
+    const facts = await collectHost(ctx)
+    expect(capturedOpts?.sudo).toBe(true)
+    expect(facts.listeningPorts).toEqual([80, 443])
+    expect(facts.listeners).toEqual([{ port: 80, process: 'nginx' }, { port: 443, process: 'nginx' }])
+    const ok = evaluateHost(facts, { distros: ['ubuntu'], freePorts: [80, 443], reusableNginxPorts: [80, 443] })
+    expect(ok.filter((c) => /^Port /.test(c.label)).map((c) => c.status)).toEqual(['ok', 'ok'])
+    expect(ok.find((c) => c.label === 'Port 80')?.detail).toContain('virtual host')
+    const conflict = evaluateHost(facts, { distros: ['ubuntu'], freePorts: [80] })
+    expect(conflict.find((c) => c.label === 'Port 80')?.status).toBe('error')
+    const other = evaluateHost({ ...facts, listeners: [{ port: 80, process: 'apache2' }] }, { distros: ['ubuntu'], freePorts: [80], reusableNginxPorts: [80] })
+    expect(other.find((c) => c.label === 'Port 80')?.status).toBe('error')
+  })
+
+  it('phpMyAdmin en mode IP : le site Nginx par défaut est retiré et la sonde exige 401 (pas 200)', async () => {
+    const installer = getInstaller('phpmyadmin')
+    const params = { ...sampleParams('phpmyadmin'), access_mode: 'ip', domain: '', ssl: 'false', ssl_email: '' }
+    const plan = await installer.generatePlan(dummyCtx(params, '5.2.3'))
+    const configure = plan.steps.find((s) => s.id === 'configure')!.script
+    expect(configure).toContain('rm -f /etc/nginx/sites-enabled/default')
+    expect(configure).toContain('server_name ${SERVER_NAME};')
+    const verify = plan.steps.find((s) => s.id === 'verify')!.script
+    expect(verify).toContain('401|403')
+    expect(verify).not.toContain('pma.example.com')
+    expect(plan.meta.result?.url).toBe('http://203.0.113.10')
+    const res = await installer.verifyInstallation!({
+      ...dummyCtx(params, '5.2.3'),
+      exec: async () => ({ code: 0, stdout: 'NGINX=active\nFPM=active\nHTTP=401\nVER=ok\n', stderr: '' })
+    })
+    expect(res.ok).toBe(true)
+    const defaultPage = await installer.verifyInstallation!({
+      ...dummyCtx(params, '5.2.3'),
+      exec: async () => ({ code: 0, stdout: 'NGINX=active\nFPM=active\nHTTP=200\nVER=ok\n', stderr: '' })
+    })
+    expect(defaultPage.ok).toBe(false)
+  })
+
+  it('Pterodactyl en mode IP : le site Nginx par défaut est retiré et la page du panel est contrôlée', async () => {
+    const installer = getInstaller('pterodactyl')
+    const params = { ...sampleParams('pterodactyl'), access_mode: 'ip', domain: '', ssl: 'false', ssl_email: '' }
+    const plan = await installer.generatePlan(dummyCtx(params, 'v1.15.3'))
+    expect(plan.steps.some((s) => s.id === 'ssl')).toBe(false)
+    const nginxStep = plan.steps.find((s) => s.id === 'nginx_config')!
+    expect(nginxStep.env?.NX_SERVER_NAME).toBe('_')
+    expect(nginxStep.script).toContain('rm -f /etc/nginx/sites-enabled/default')
+    expect(nginxStep.script).toContain('server_name ${NX_SERVER_NAME};')
+    const verify = plan.steps.find((s) => s.id === 'verify')!.script
+    expect(verify).toContain('http://127.0.0.1/')
+    expect(verify).toContain("grep -qi 'pterodactyl'")
+    expect(plan.meta.result?.url).toBe('http://203.0.113.10')
+    // En mode sous-domaine, le port 80 occupé par Nginx est réutilisable ; en mode IP il doit être libre.
+    const factsOut = [
+      '@@OSID@@', 'ubuntu|24.04|Ubuntu 24.04', '@@ARCH@@', 'x86_64', '@@MEM@@', '8388608', '@@DISK@@', '52428800', '@@INIT@@', 'systemd',
+      '@@PORTS@@', '80 ', '@@LISTENERS@@', '0.0.0.0:80|users:(("nginx",pid=101,fd=6))', '@@END@@'
+    ].join('\n')
+    const preflight = async (p: Record<string, string>) =>
+      installer.validateRequirements({ ...dummyCtx(p, 'v1.15.3'), exec: async () => ({ code: 0, stdout: factsOut, stderr: '' }) })
+    const ipPre = await preflight(params)
+    expect(ipPre.checks.find((c) => c.label === 'Port 80')?.status).toBe('error')
+    const domPre = await preflight({ ...sampleParams('pterodactyl'), access_mode: 'domain', ssl: 'false' })
+    expect(domPre.checks.find((c) => c.label === 'Port 80')?.status).toBe('ok')
+  })
+
+  it('Nextcloud en mode sous-domaine HTTPS : overwriteprotocol et overwrite.cli.url configurés ; Nginx gère apt et dnf', async () => {
+    const installer = getInstaller('nextcloud')
+    const params = { ...sampleParams('nextcloud'), access_mode: 'domain' }
+    const plan = await installer.generatePlan(dummyCtx(params, 'latest'))
+    const proxyConfig = plan.steps.find((s) => s.id === 'proxy_config')!.script
+    expect(proxyConfig).toContain("overwriteprotocol --value='https'")
+    expect(proxyConfig).toContain('overwrite.cli.url --value="https://$NX_DOMAIN"')
+    // L’écriture HTTPS est conditionnée à NX_SSL (donc ignorée en HTTP).
+    expect(proxyConfig).toContain('if [ "$NX_SSL" = "true" ]; then')
+    expect(proxyConfig.indexOf('overwriteprotocol')).toBeGreaterThan(proxyConfig.indexOf('if [ "$NX_SSL" = "true" ]; then'))
+    const proxy = plan.steps.find((s) => s.id === 'proxy')!.script
+    expect(proxy).toContain('elif command -v dnf')
+    expect(proxy).toContain('CONF=/etc/nginx/conf.d/nx-nextcloud.conf')
+    expect(proxy).toContain('CONF=/etc/nginx/sites-available/nx-nextcloud.conf')
+  })
+
+  it('paramètres enregistrés sans access_mode : un domaine fourni reste en mode sous-domaine (reprise)', () => {
+    const installer = getInstaller('nextcloud')
+    expect(normalizeParams(installer, { domain: 'nc.example.com', ssl: 'true' }).access_mode).toBe('domain')
+    expect(normalizeParams(installer, { domain: '', ssl: 'false' }).access_mode).toBe('ip')
+    expect(normalizeParams(installer, { access_mode: 'ip', domain: 'nc.example.com' }).access_mode).toBe('ip')
+    expect(normalizeParams(installer, {}).access_mode).toBe('ip')
+  })
+
+  it('helpers partagés : URL, sonde de domaine, ports et étapes proxy', () => {
+    const ip = resolveAccess({ access_mode: 'ip', domain: '', ssl: 'false' }, 'ip')
+    const dom = resolveAccess({ access_mode: 'domain', domain: 'panel.example.com', ssl: 'true', ssl_email: 'admin@example.com' })
+    const domHttp = resolveAccess({ access_mode: 'domain', domain: 'panel.example.com', ssl: 'false' }, 'ip')
+    expect(accessUrl(ip, { host: '203.0.113.10', port: 8080 })).toBe('http://203.0.113.10:8080')
+    expect(accessUrl(ip, { host: '2001:db8::1', port: '9443', sslInIp: true })).toBe('https://[2001:db8::1]:9443')
+    expect(accessUrl(ip, { host: '203.0.113.10' })).toBe('http://203.0.113.10')
+    expect(accessUrl(dom, { host: '203.0.113.10', port: 8080 })).toBe('https://panel.example.com')
+    expect(accessUrl(domHttp, { host: '203.0.113.10', port: 8080 })).toBe('http://panel.example.com')
+    expect(accessUrl(dom, { host: '203.0.113.10', port: 3000, trailingSlash: true })).toBe('https://panel.example.com/')
+    expect(accessUnits(ip, ['docker'])).toEqual(['docker'])
+    expect(accessUnits(dom, ['docker'])).toEqual(['docker', 'nginx'])
+    expect(domainProbeArgs(ip)).toBe('')
+    expect(domainProbeCapture(ip)).toBe('')
+    expect(domainProbeArgs(dom, '/users/sign_in')).toBe('--resolve panel.example.com:443:127.0.0.1 https://panel.example.com/users/sign_in')
+    expect(domainProbeArgs(domHttp)).toBe("-H 'Host: panel.example.com' http://127.0.0.1/")
+    expect(domainProbeArgs(dom, '/bad path;rm')).toBe('--resolve panel.example.com:443:127.0.0.1 https://panel.example.com/')
+    expect(domainProbeCapture(dom, '/status.php')).toContain('WEB=$(curl')
+    expect(domainAccessCheck(ip, '200')).toBeNull()
+    expect(domainAccessCheck(dom, '200')).toEqual({ label: 'Accès par le domaine (https://panel.example.com)', status: 'ok', detail: 'HTTP 200' })
+    expect(domainAccessCheck(dom, '404')?.status).toBe('error')
+    expect(domainAccessCheck(domHttp, '200', '200')?.label).toBe('Accès par le domaine (http://panel.example.com)')
+    expect(accessHostPorts(ip, [3000])).toEqual({ freePorts: [3000] })
+    expect(accessHostPorts(dom, [3000])).toEqual({ freePorts: [3000, 80, 443], reusableNginxPorts: [80, 443] })
+    expect(accessHostPorts(domHttp, [3000])).toEqual({ freePorts: [3000, 80], reusableNginxPorts: [80] })
+    expect(accessHostPorts(dom, [80])).toEqual({ freePorts: [80, 443], reusableNginxPorts: [80, 443] })
+    // Étapes proxy : vides en mode IP, complètes en mode sous-domaine.
+    expect(domainProxySteps(ip, { slug: 'nx-test', upstream: 'http://127.0.0.1:$NX_PORT' })).toEqual([])
+    expect(domainProxySteps(dom, { slug: 'nx-test', upstream: 'http://127.0.0.1:$NX_PORT' }).map((s) => s.id)).toEqual(['proxy', 'ssl', 'web'])
+    expect(domainProxySteps(domHttp, { slug: 'nx-test', upstream: 'http://127.0.0.1:$NX_PORT' }).map((s) => s.id)).toEqual(['proxy', 'web'])
+    expect(domainProxyUninstallSteps(ip, 'nx-test')).toEqual([])
+    expect(domainProxyUninstallSteps(dom, 'nx-test').map((s) => s.id)).toEqual(['uninstall-nginx'])
+  })
+
+  it('règles partagées du module d’accès (access.ts)', () => {
+    expect(accessMode({ access_mode: 'ip', domain: 'panel.example.com' }, 'domain')).toBe('ip')
+    expect(accessMode({ access_mode: 'domain' }, 'ip')).toBe('domain')
+    expect(accessMode({ domain: 'panel.example.com' }, 'ip')).toBe('domain')
+    expect(accessMode({}, 'ip')).toBe('ip')
+    const ok = resolveAccess({ access_mode: 'domain', domain: 'panel.example.com', ssl: 'true', ssl_email: 'admin@example.com' })
+    expect(ok).toEqual({ mode: 'domain', domain: 'panel.example.com', ssl: true, errors: [] })
+    const noMail = resolveAccess({ access_mode: 'domain', domain: 'panel.example.com', ssl: 'true', ssl_email: '' })
+    expect(noMail.ssl).toBe(false)
+    expect(noMail.errors.join(' ')).toMatch(/E-mail/)
+    const noDomain = resolveAccess({ access_mode: 'domain', domain: '', ssl: 'true', ssl_email: '' })
+    expect(noDomain.errors.join(' ')).toMatch(/domaine est requis/)
+    expect(noDomain.ssl).toBe(false)
+    expect(resolveAccess({ access_mode: 'ip', domain: 'panel.example.com', ssl: 'true' }).errors).toEqual([])
+    const field = accessModeField('ip')
+    expect(isFieldVisible(field, 'ip')).toBe(true)
+    expect(isFieldVisible(field, 'domain')).toBe(true)
+    for (const key of ACCESS_HIDDEN_IN_IP_MODE) {
+      expect(isFieldVisible({ key, label: key, type: 'text' }, 'ip')).toBe(false)
+      expect(isFieldVisible({ key, label: key, type: 'text' }, 'domain')).toBe(true)
+    }
+    const onlyIp = { key: 'port', label: 'Port', type: 'number' as const, accessOnly: 'ip' as const }
+    expect(isFieldVisible(onlyIp, 'ip')).toBe(true)
+    expect(isFieldVisible(onlyIp, 'domain')).toBe(false)
+    expect(urlHost('203.0.113.10')).toBe('203.0.113.10')
+    expect(urlHost('2001:db8::1')).toBe('[2001:db8::1]')
   })
 })
 

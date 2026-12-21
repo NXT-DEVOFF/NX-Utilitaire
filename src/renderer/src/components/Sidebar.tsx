@@ -34,9 +34,9 @@ export function Sidebar({
       <button
         onClick={() => navigate(item.key)}
         className={cn(
-          'group relative flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-medium transition duration-150',
+          'group relative flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-sm font-medium transition duration-150',
           active
-            ? 'border-linehi bg-white/[0.06] text-ink'
+            ? 'border-transparent bg-white/[0.07] text-ink'
             : 'border-transparent text-ink-muted hover:bg-white/[0.04] hover:text-ink'
         )}
       >
@@ -49,7 +49,7 @@ export function Sidebar({
 
   return (
     <>
-      {open ? <div className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden" onClick={onClose} /> : null}
+      {open ? <div className="fixed inset-0 z-30 bg-black/70 lg:hidden" onClick={onClose} /> : null}
       <aside
         className={cn(
           'fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-line bg-panel transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0',
@@ -74,7 +74,7 @@ export function Sidebar({
         </div>
 
         <div className="mt-auto space-y-3 p-3">
-          <div className="rounded-xl border border-line bg-card/70 p-3">
+          <div className="rounded-lg border border-line bg-base p-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-ink-soft">
               <ShieldCheck size={15} className="text-emerald-400" />
               Sécurité active
@@ -84,9 +84,9 @@ export function Sidebar({
           <button
             onClick={() => navigate('settings')}
             className={cn(
-              'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-medium transition',
+              'flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-sm font-medium transition',
               page === 'settings'
-                ? 'border-linehi bg-white/[0.06] text-ink'
+                ? 'border-transparent bg-white/[0.07] text-ink'
                 : 'border-transparent text-ink-muted hover:bg-white/[0.04] hover:text-ink'
             )}
           >

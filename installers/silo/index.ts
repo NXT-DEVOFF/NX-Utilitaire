@@ -1,14 +1,18 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import {
+  accessHostPorts,
   check,
   collectHost,
   composeDeployScript,
   composeUninstallStep,
   dockerInstallStep,
+  domainProxySteps,
+  domainProxyUninstallSteps,
   evaluateHost,
   makePreflight
 } from '../../src/main/deployment/installerKit'
+import { accessModeField, accessUnits, accessUrl, domainAccessCheck, domainField, domainProbeCapture, resolveAccess, sslEmailField, sslField, urlHost } from '../../src/shared/access'
 import { validateComposeSecret, validatePort } from '../../src/shared/validators'
 
 const DIR = '/opt/silo'
@@ -16,8 +20,13 @@ const DIR = '/opt/silo'
 const SILO_VERSION = 'RELEASE.2026-12-16T00-00-00Z'
 const VERSION_RE = /^RELEASE\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/
 const USER_RE = /^[A-Za-z0-9_.-]{3,32}$/
+const HTTP_OK = '200|301|302|303|307|308'
 
 const fields: ParamField[] = [
+  accessModeField('ip', 'Accès direct par IP et port pour la console web, ou par un sous-domaine derrière Nginx (HTTPS Let’s Encrypt facultatif). L’API S3 reste joignable sur l’adresse IP du VPS.'),
+  domainField('silo.mondomaine.fr', 'Requis en mode sous-domaine : Nginx relaie le domaine vers la console web Silo (127.0.0.1:port console). L’API S3 garde son adresse IP et son port.'),
+  sslField('true'),
+  sslEmailField(),
   { key: 'api_port', label: 'Port de l’API S3', type: 'number', default: '9000', min: 1, max: 65535, group: 'general' },
   { key: 'console_port', label: 'Port de la console web', type: 'number', default: '9001', min: 1, max: 65535, group: 'general' },
   {
@@ -63,17 +72,21 @@ export const siloInstaller: InstallerModule = {
     const apiPort = Number(p.api_port || '9000')
     const consolePort = Number(p.console_port || '9001')
     const errs = [validatePort(apiPort), validatePort(consolePort)].filter(Boolean) as string[]
+    const access = resolveAccess(p, 'ip')
+    const { freePorts, reusableNginxPorts } = accessHostPorts(access, errs.length ? [] : [apiPort, consolePort])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian', 'almalinux', 'rocky', 'fedora'],
       archs: ['x86_64', 'aarch64'],
       minRamMb: 512,
       minDiskGb: 2,
       systemd: true,
-      freePorts: errs.length ? [] : [apiPort, consolePort]
+      freePorts,
+      ...(reusableNginxPorts ? { reusableNginxPorts } : {})
     })
     if (errs.length) checks.push(check('Ports', false, errs[0]))
     else if (apiPort === consolePort) checks.push(check('Ports', false, 'Les ports de l’API S3 et de la console doivent être différents.'))
     else checks.push(check('Ports choisis', true, `API S3 ${apiPort}, console ${consolePort}`))
+    for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine', false, e))
     checks.push(check('Compte administrateur', USER_RE.test(p.root_user ?? 'silo-admin'), USER_RE.test(p.root_user ?? 'silo-admin') ? p.root_user : 'Format invalide (3 à 32 caractères).'))
     const ep = validateComposeSecret(p.root_password ?? '')
     checks.push(check('Mot de passe administrateur', !ep, ep ?? 'Format valide'))
@@ -93,6 +106,8 @@ export const siloInstaller: InstallerModule = {
     if (!USER_RE.test(user)) throw new Error('Compte administrateur invalide (3 à 32 caractères : lettres, chiffres, . _ -).')
     const ep = validateComposeSecret(p.root_password ?? '')
     if (ep) throw new Error(ep)
+    const access = resolveAccess(p, 'ip')
+    if (access.errors.length) throw new Error(access.errors[0])
 
     const compose = `services:
   silo:
@@ -104,8 +119,8 @@ export const siloInstaller: InstallerModule = {
       MINIO_ROOT_USER: "\${NX_ROOT_USER}"
       MINIO_ROOT_PASSWORD: "\${NX_ROOT_PASSWORD}"
     ports:
-      - "\${NX_API_PORT}:9000"
-      - "\${NX_CONSOLE_PORT}:9001"
+      - "\${NX_API_BIND_IP}:\${NX_API_PORT}:9000"
+      - "\${NX_CONSOLE_BIND_IP}:\${NX_CONSOLE_PORT}:9001"
     volumes:
       - ./silo_data:/data`
 
@@ -121,10 +136,13 @@ export const siloInstaller: InstallerModule = {
           envLines: [
             'NX_API_PORT=$NX_API_PORT',
             'NX_CONSOLE_PORT=$NX_CONSOLE_PORT',
+            'NX_API_BIND_IP=$NX_API_BIND_IP',
+            'NX_CONSOLE_BIND_IP=$NX_CONSOLE_BIND_IP',
             'NX_ROOT_USER=$NX_ROOT_USER',
             'NX_ROOT_PASSWORD=$NX_ROOT_PASSWORD'
           ]
         }),
+        env: { NX_API_BIND_IP: '0.0.0.0', NX_CONSOLE_BIND_IP: access.mode === 'domain' ? '127.0.0.1' : '0.0.0.0' },
         verify: `docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --format '{{.Name}} {{.State}}'`
       },
       {
@@ -150,23 +168,29 @@ echo "Silo opérationnel (API S3 $NX_API_PORT, console $NX_CONSOLE_PORT)."
         verify: 'echo "Silo opérationnel"'
       }
     ]
+    steps.push(...domainProxySteps(access, { slug: 'nx-silo', upstream: 'http://127.0.0.1:$NX_CONSOLE_PORT', clientMaxBodySize: '1024m', allowed: HTTP_OK }))
 
+    const consoleUrl = accessUrl(access, { host: ctx.vps.host, port: consolePort })
+    const apiUrl = `http://${urlHost(ctx.vps.host)}:${apiPort}`
     return {
       steps,
       meta: {
-        units: ['docker'],
+        units: accessUnits(access, ['docker']),
         composeDir: DIR,
         supportsUpdate: false,
         uninstallable: true,
         result: {
-          url: `http://${ctx.vps.host}:${consolePort}`,
-          adminUrl: `http://${ctx.vps.host}:${consolePort}`,
+          url: consoleUrl,
+          adminUrl: consoleUrl,
           username: user,
           version,
           notes: [
-            `Console web : http://${ctx.vps.host}:${consolePort} — compte administrateur : ${user} (mot de passe saisi à l’installation, jamais journalisé).`,
-            `API S3 : http://${ctx.vps.host}:${apiPort} (compatible AWS S3 / SigV4 ; créez vos buckets dans la console ou avec un client S3).`,
+            `Console web : ${consoleUrl} — compte administrateur : ${user} (mot de passe saisi à l’installation, jamais journalisé).`,
+            `API S3 : ${apiUrl} (compatible AWS S3 / SigV4 ; créez vos buckets dans la console ou avec un client S3).`,
             'Silo est un fork communautaire maintenu de MinIO (projet PGSTY, silo.pgsty.com) : le MinIO Community d’origine n’est plus distribué (dépôt archivé, images retirées) et Silo conserve l’API S3, la console et les variables MINIO_*.',
+            access.mode === 'domain'
+              ? `Nginx relaie ${consoleUrl} vers la console (127.0.0.1:${consolePort})${access.ssl ? ' avec HTTPS Let’s Encrypt.' : ' en HTTP.'} La console n’est plus publiée que sur 127.0.0.1 ; l’API S3 reste publiée sur toutes les interfaces.`
+              : 'Accès direct par IP et port. Pour un accès HTTPS par sous-domaine pour la console, choisissez le mode « Sous-domaine ou domaine ».',
             `Données persistantes : ${DIR}/silo_data. Image épinglée : docker.io/pgsty/silo:${version}.`
           ]
         }
@@ -181,8 +205,10 @@ echo "Silo opérationnel (API S3 $NX_API_PORT, console $NX_CONSOLE_PORT)."
     }
     const apiPort = safePort(ctx.params.api_port, 9000)
     const consolePort = safePort(ctx.params.console_port, 9001)
+    const access = resolveAccess(ctx.params, 'ip')
+    const webOut = domainProbeCapture(access, '/')
     const res = await ctx.exec(
-      `echo "RUNNING=$(docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --status running -q 2>/dev/null | wc -l)"; echo "LIVE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${apiPort}/minio/health/live || true)"; echo "ANON=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${apiPort}/ || true)"; echo "CONSOLE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${consolePort}/ || true)"; echo "IMAGE=$(docker inspect --format '{{.Config.Image}}' nx-silo 2>/dev/null || true)"`
+      `echo "RUNNING=$(docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --status running -q 2>/dev/null | wc -l)"; echo "LIVE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${apiPort}/minio/health/live || true)"; echo "ANON=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${apiPort}/ || true)"; echo "CONSOLE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:${consolePort}/ || true)"; echo "IMAGE=$(docker inspect --format '{{.Config.Image}}' nx-silo 2>/dev/null || true)"${webOut}`
     )
     const vals: Record<string, string> = {}
     for (const line of res.stdout.split('\n')) {
@@ -199,25 +225,30 @@ echo "Silo opérationnel (API S3 $NX_API_PORT, console $NX_CONSOLE_PORT)."
       { label: 'Accès anonyme refusé (HTTP 403)', status: vals.ANON === '403' ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.ANON}` },
       { label: `Console web (port ${consolePort})`, status: consoleOk ? ('ok' as const) : ('error' as const), detail: `HTTP ${vals.CONSOLE}` }
     ]
+    const domainCheck = domainAccessCheck(access, vals.WEB, HTTP_OK)
+    if (domainCheck) checks.push(domainCheck)
     return { ok: checks.every((c) => c.status === 'ok'), checks, version: version ?? (VERSION_RE.test(ctx.version) ? ctx.version : undefined) }
   },
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
+    const access = resolveAccess(ctx.params, 'ip')
     const consolePort = ctx.params.console_port || '9001'
     const apiPort = ctx.params.api_port || '9000'
+    const consoleUrl = accessUrl(access, { host: ctx.vps.host, port: consolePort })
     return {
-      url: `http://${ctx.vps.host}:${consolePort}`,
-      adminUrl: `http://${ctx.vps.host}:${consolePort}`,
+      url: consoleUrl,
+      adminUrl: consoleUrl,
       username: ctx.params.root_user || 'silo-admin',
       version: verify?.version ?? SILO_VERSION,
       notes: [
-        `API S3 : http://${ctx.vps.host}:${apiPort} — console : http://${ctx.vps.host}:${consolePort}.`,
+        `API S3 : http://${urlHost(ctx.vps.host)}:${apiPort} — console : ${consoleUrl}.`,
         'Le mot de passe administrateur est celui saisi lors de l’installation (jamais journalisé).'
       ]
     }
   },
 
-  async uninstall() {
-    return [composeUninstallStep(DIR)]
+  async uninstall(ctx: InstallerContext) {
+    const access = resolveAccess(ctx.params, 'ip')
+    return [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-silo')]
   }
 }

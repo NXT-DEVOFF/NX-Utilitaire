@@ -1,43 +1,32 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
-import { certbotStep, check, collectHost, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessHostPorts, certbotStep, check, collectHost, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
 import { githubReleases } from '../../src/main/updates/versionService'
-import { validateAppPassword, validateDomain, validateEmail, validatePort, validateUnixUser } from '../../src/shared/validators'
+import {
+  accessModeField,
+  accessUrl,
+  domainField,
+  resolveAccess,
+  sslEmailField,
+  sslField
+} from '../../src/shared/access'
+import { validateAppPassword, validatePort, validateUnixUser } from '../../src/shared/validators'
 
 const fields: ParamField[] = [
+  accessModeField('ip', 'Accès direct par IP et port, ou par un sous-domaine derrière Nginx (HTTPS Let’s Encrypt facultatif).'),
+  domainField('adminer.mondomaine.fr', 'Requis en mode sous-domaine : Nginx sert Adminer sur le port 80 (et 443 avec HTTPS).'),
+  sslField('false', 'Requiert un domaine pointé vers le VPS et le port 80 (défi HTTP-01 de Certbot).'),
+  sslEmailField(),
   {
     key: 'port',
-    label: 'Port HTTP d’Adminer',
+    label: 'Port HTTP d’Adminer (mode adresse IP)',
     type: 'number',
     default: '80',
     min: 1,
     max: 65535,
     group: 'general',
-    help: 'Le port doit être libre : si Nginx occupe déjà le port 80 (autre site), choisissez un autre port.'
-  },
-  {
-    key: 'domain',
-    label: 'Domaine d’Adminer',
-    type: 'domain',
-    group: 'domain',
-    placeholder: 'adminer.mondomaine.fr',
-    help: 'Facultatif. Sans domaine, Adminer répond sur l’adresse IP du VPS et le port choisi. Requis pour HTTPS.'
-  },
-  {
-    key: 'ssl',
-    label: 'Activer HTTPS (Let’s Encrypt)',
-    type: 'checkbox',
-    default: 'false',
-    group: 'domain',
-    help: 'Requiert un domaine pointé vers le VPS et le port 80 (défi HTTP-01 de Certbot).'
-  },
-  {
-    key: 'ssl_email',
-    label: 'E-mail Let’s Encrypt',
-    type: 'email',
-    group: 'domain',
-    placeholder: 'admin@mondomaine.fr',
-    help: 'Requis si HTTPS est activé.'
+    accessOnly: 'ip',
+    help: 'Le port doit être libre : si Nginx occupe déjà le port 80 (autre site), choisissez un autre port. Utilisé uniquement en mode adresse IP.'
   },
   {
     key: 'web_user',
@@ -78,13 +67,11 @@ export const adminerInstaller: InstallerModule = {
   async validateRequirements(ctx: InstallerContext): Promise<PreflightResult> {
     const facts = await collectHost(ctx)
     const p = ctx.params
+    const access = resolveAccess(p, 'ip')
     const port = Number(p.port || '80')
     const portErr = validatePort(port)
-    const ssl = p.ssl === 'true'
-    const domain = (p.domain ?? '').trim()
-    const ports: number[] = []
-    if (!portErr) ports.push(port)
-    if (ssl && port === 80 && !ports.includes(443)) ports.push(443)
+    // The service port is only used in IP mode; domain mode goes through Nginx on 80/443.
+    const { freePorts, reusableNginxPorts } = accessHostPorts(access, access.mode === 'domain' || portErr ? [] : [port])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
       versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
@@ -92,19 +79,11 @@ export const adminerInstaller: InstallerModule = {
       minRamMb: 512,
       minDiskGb: 2,
       systemd: true,
-      freePorts: ports
+      freePorts,
+      ...(reusableNginxPorts ? { reusableNginxPorts } : {})
     })
-    if (portErr) checks.push(check('Port', false, portErr))
-    if (domain) {
-      const e = validateDomain(domain)
-      checks.push(check('Domaine', !e, e ?? domain))
-    }
-    if (ssl) {
-      if (!domain) checks.push(check('HTTPS', false, 'Un domaine est requis pour activer HTTPS.'))
-      if (port !== 80) checks.push(check('HTTPS', false, 'Certbot exige le port 80 : utilisez le port 80 ou désactivez HTTPS.'))
-      const e = validateEmail(p.ssl_email ?? '')
-      checks.push(check('E-mail Let’s Encrypt', !e, e ?? p.ssl_email))
-    }
+    for (const e of access.errors) checks.push(check(/E-mail/.test(e) ? 'E-mail Let’s Encrypt' : 'Domaine', false, e))
+    if (access.mode === 'ip' && portErr) checks.push(check('Port', false, portErr))
     const eu = validateUnixUser(p.web_user ?? '')
     checks.push(check('Utilisateur HTTP', !eu, eu ?? p.web_user))
     const ep = validateAppPassword(p.web_password ?? '')
@@ -116,27 +95,23 @@ export const adminerInstaller: InstallerModule = {
     const p = ctx.params
     const version = ctx.version
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Version Adminer invalide.')
+    const access = resolveAccess(p, 'ip')
+    if (access.errors.length) throw new Error(access.errors[0])
     const port = Number(p.port || '80')
-    const portErr = validatePort(port)
-    if (portErr) throw new Error(portErr)
-    const ssl = p.ssl === 'true'
-    const domain = (p.domain ?? '').trim()
-    if (domain) {
-      const e = validateDomain(domain)
-      if (e) throw new Error(e)
-    }
-    if (ssl) {
-      if (!domain) throw new Error('Un domaine est requis pour activer HTTPS.')
-      if (port !== 80) throw new Error('Certbot exige le port 80 : utilisez le port 80 ou désactivez HTTPS.')
-      const e = validateEmail(p.ssl_email ?? '')
-      if (e) throw new Error(e)
+    if (access.mode === 'ip') {
+      const portErr = validatePort(port)
+      if (portErr) throw new Error(portErr)
     }
     const eUser = validateUnixUser(p.web_user ?? '')
     if (eUser) throw new Error(eUser)
     const ePass = validateAppPassword(p.web_password ?? '')
     if (ePass) throw new Error(ePass)
-    const scheme = ssl && domain ? 'https' : 'http'
-    const hostHeader = domain || '_'
+    const probeArgs =
+      access.mode === 'domain'
+        ? access.ssl
+          ? `-k --resolve "${access.domain}:443:127.0.0.1" "https://${access.domain}/"`
+          : `-H "Host: ${access.domain}" "http://127.0.0.1/"`
+        : `-H "Host: _" "http://127.0.0.1:${port}/"`
 
     const steps: PlanStep[] = [
       {
@@ -169,15 +144,17 @@ echo "Adminer \${ADMINER_VERSION} téléchargé."
         id: 'configure',
         title: 'Configuration de l’authentification HTTP et de Nginx',
         script: `PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
-SERVER_NAME="$NX_DOMAIN"
-[ -z "$SERVER_NAME" ] && SERVER_NAME="_"
+LISTEN_PORT="$NX_PORT"
+if [ "$NX_ACCESS_MODE" = "domain" ]; then LISTEN_PORT=80; fi
+SERVER_NAME="_"
+if [ "$NX_ACCESS_MODE" = "domain" ] && [ -n "$NX_DOMAIN" ]; then SERVER_NAME="$NX_DOMAIN"; fi
 printf '%s\\n' "$NX_WEB_PASSWORD" | htpasswd -i -B -c /etc/nginx/.htpasswd-adminer "$NX_WEB_USER" >/dev/null
 chown root:www-data /etc/nginx/.htpasswd-adminer
 chmod 640 /etc/nginx/.htpasswd-adminer
 cat > /etc/nginx/sites-available/nx-adminer.conf <<NXNGINX
 server {
-    listen \${NX_PORT};
-    listen [::]:\${NX_PORT};
+    listen \${LISTEN_PORT};
+    listen [::]:\${LISTEN_PORT};
     server_name \${SERVER_NAME};
     root /usr/share/adminer;
     index index.php;
@@ -195,7 +172,7 @@ server {
     location ~ /\\.(?!well-known) { deny all; }
 }
 NXNGINX
-if [ "$NX_PORT" = "80" ] && [ -z "$NX_DOMAIN" ] && [ -L /etc/nginx/sites-enabled/default ]; then
+if [ "$LISTEN_PORT" = "80" ] && [ "$NX_ACCESS_MODE" != "domain" ] && [ -L /etc/nginx/sites-enabled/default ]; then
   rm -f /etc/nginx/sites-enabled/default
 fi
 ln -sf /etc/nginx/sites-available/nx-adminer.conf /etc/nginx/sites-enabled/nx-adminer.conf
@@ -206,34 +183,30 @@ echo "Configuration appliquée."
         verify: `nginx -t 2>&1 | grep successful >/dev/null && test -s /etc/nginx/.htpasswd-adminer && test -s /usr/share/adminer/index.php && echo "Nginx et Adminer configurés"`
       }
     ]
-    if (ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))
+    if (access.ssl) steps.push(certbotStep('ssl', 'Installation du certificat SSL Let’s Encrypt'))
     steps.push({
       id: 'verify',
       title: 'Vérification du service et de l’accès protégé',
       script: `systemctl is-active --quiet nginx
 PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 systemctl is-active --quiet "php\${PHP_VER}-fpm"
-if [ "$NX_SSL" = "true" ]; then
-  ARGS=(-k --resolve "$NX_DOMAIN:443:127.0.0.1" "https://$NX_DOMAIN/")
-else
-  ARGS=(-H "Host: \${SERVER_HOST}" "http://127.0.0.1:$NX_PORT/")
-fi
-UNAUTH=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "\${ARGS[@]}" || true)
+UNAUTH=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 ${probeArgs} || true)
 if [ "$UNAUTH" != "401" ]; then echo "L’accès sans identifiants devrait renvoyer 401 (obtenu : $UNAUTH)." >&2; exit 1; fi
 OK=0
 CODE=000
 for i in $(seq 1 20); do
-  CODE=$(curl -s -u "$NX_WEB_USER:$NX_WEB_PASSWORD" -o /tmp/nx-adminer-check.html -w '%{http_code}' --max-time 15 "\${ARGS[@]}" || true)
+  CODE=$(curl -s -u "$NX_WEB_USER:$NX_WEB_PASSWORD" -o /tmp/nx-adminer-check.html -w '%{http_code}' --max-time 15 ${probeArgs} || true)
   if [ "$CODE" = "200" ] && grep -qi 'adminer' /tmp/nx-adminer-check.html 2>/dev/null; then OK=1; break; fi
   sleep 2
 done
 rm -f /tmp/nx-adminer-check.html
 if [ "$OK" != "1" ]; then echo "Adminer ne répond pas correctement avec les identifiants (code $CODE)." >&2; exit 1; fi
 echo "Adminer répond (HTTP 200 après authentification, 401 sans identifiants)."
-`.replace('${SERVER_HOST}', hostHeader),
+`,
       verify: 'echo "Adminer opérationnel"'
     })
 
+    const url = accessUrl(access, { host: ctx.vps.host, port })
     return {
       steps,
       meta: {
@@ -241,15 +214,21 @@ echo "Adminer répond (HTTP 200 après authentification, 401 sans identifiants).
         supportsUpdate: false,
         uninstallable: false,
         result: {
-          url: domain ? `${scheme}://${domain}${!ssl ? `:${port}` : ''}` : `http://${ctx.vps.host}:${port}`,
-          adminUrl: domain ? `${scheme}://${domain}${!ssl ? `:${port}` : ''}` : `http://${ctx.vps.host}:${port}`,
+          url,
+          adminUrl: url,
           username: p.web_user,
           version,
           notes: [
             'Double protection : authentification HTTP (identifiants ci-dessus), puis page de connexion Adminer (système, serveur, utilisateur SQL, mot de passe).',
             'Adminer gère MySQL/MariaDB, PostgreSQL et SQLite. Pour une base locale, utilisez le serveur « 127.0.0.1 » et le port correspondant.',
-            domain ? `Domaine : ${domain}${ssl ? ' avec HTTPS Let’s Encrypt.' : ' en HTTP.'}` : `Accès direct par IP sur le port ${port} (aucun domaine renseigné).`,
-            ssl ? 'Certificat renouvelé automatiquement par Certbot.' : 'Pour HTTPS, renseignez un domaine sur le port 80 et activez l’option SSL.'
+            access.mode === 'domain'
+              ? `Domaine : ${access.domain}${access.ssl ? ' avec HTTPS Let’s Encrypt.' : ' en HTTP (activez HTTPS pour chiffrer les échanges).'}`
+              : `Accès direct par IP sur le port ${port} (aucun domaine renseigné).`,
+            access.mode === 'domain' && access.ssl
+              ? 'Certificat renouvelé automatiquement par Certbot.'
+              : access.mode === 'domain'
+                ? 'Pour HTTPS, cochez l’option SSL et renseignez un e-mail Let’s Encrypt.'
+                : 'Pour un accès par sous-domaine avec HTTPS, choisissez le mode « Sous-domaine ou domaine ».'
           ]
         }
       }
@@ -258,16 +237,15 @@ echo "Adminer répond (HTTP 200 après authentification, 401 sans identifiants).
 
   async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
     const p = ctx.params
-    const ssl = p.ssl === 'true'
-    const rawDomain = (p.domain ?? '').trim()
-    const domain = rawDomain && !validateDomain(rawDomain) ? rawDomain : ''
+    const access = resolveAccess(p, 'ip')
     const portNum = Number(p.port || '80')
     const port = Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : 80
-    const curlArgs = ssl && domain
-      ? `-k --resolve '${domain}:443:127.0.0.1' 'https://${domain}/'`
-      : domain
-        ? `-H 'Host: ${domain}' 'http://127.0.0.1:${port}/'`
-        : `'http://127.0.0.1:${port}/'`
+    const curlArgs =
+      access.mode === 'domain'
+        ? access.ssl
+          ? `-k --resolve '${access.domain}:443:127.0.0.1' 'https://${access.domain}/'`
+          : `-H 'Host: ${access.domain}' 'http://127.0.0.1/'`
+        : `-H 'Host: _' 'http://127.0.0.1:${port}/'`
     const res = await ctx.exec(
       `echo "NGINX=$(systemctl is-active nginx 2>/dev/null || true)"; echo "FPM=$(systemctl is-active "php$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')-fpm" 2>/dev/null || true)"; echo "UNAUTH=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 ${curlArgs} || true)"; echo "FILE=$(test -s /usr/share/adminer/index.php && echo ok || echo absent)"`
     )
@@ -287,10 +265,9 @@ echo "Adminer répond (HTTP 200 après authentification, 401 sans identifiants).
 
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult) {
     const p = ctx.params
-    const ssl = p.ssl === 'true'
-    const domain = (p.domain ?? '').trim()
+    const access = resolveAccess(p, 'ip')
     const port = p.port || '80'
-    const url = domain ? `${ssl ? 'https' : 'http'}://${domain}${ssl ? '' : `:${port}`}` : `http://${ctx.vps.host}:${port}`
+    const url = accessUrl(access, { host: ctx.vps.host, port })
     return {
       url,
       adminUrl: url,

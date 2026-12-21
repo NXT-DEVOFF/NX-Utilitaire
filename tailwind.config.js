@@ -4,19 +4,19 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // Thème noir sobre : surfaces neutres (sans dominante bleue), accent gris clair.
-        base: '#0A0A0B',
-        panel: '#111113',
-        card: '#161618',
-        cardhi: '#1D1D20',
+        // Thème noir sobre : fond noir pur, surfaces à peine relevées, accent gris clair, aucun dégradé.
+        base: '#000000',
+        panel: '#060607',
+        card: '#0B0B0D',
+        cardhi: '#121214',
         accent: {
           DEFAULT: '#D4D4D8',
           soft: '#FAFAFA',
-          dim: 'rgba(212, 212, 216, 0.14)'
+          dim: 'rgba(212, 212, 216, 0.12)'
         },
         accent2: {
           DEFAULT: '#A1A1AA',
-          dim: 'rgba(161, 161, 170, 0.14)'
+          dim: 'rgba(161, 161, 170, 0.12)'
         },
         ink: {
           DEFAULT: '#FAFAFA',
@@ -25,14 +25,14 @@ module.exports = {
           faint: '#7A7A82'
         },
         // Texte sombre posé sur l’accent clair (boutons primaires, cases cochées, bascules).
-        'on-accent': '#0A0A0B',
+        'on-accent': '#000000',
         // Fond des consoles de journaux.
-        log: '#08080A',
+        log: '#030304',
         toast: {
-          success: '#0E1512',
-          error: '#171012',
-          warn: '#16130D',
-          info: '#141416'
+          success: '#0A100D',
+          error: '#120C0D',
+          warn: '#110F0A',
+          info: '#0C0C0E'
         },
         line: 'rgba(255, 255, 255, 0.08)',
         linehi: 'rgba(255, 255, 255, 0.16)'
@@ -40,10 +40,6 @@ module.exports = {
       fontFamily: {
         sans: ['Inter', 'Segoe UI Variable', 'Segoe UI', 'system-ui', 'sans-serif'],
         mono: ['JetBrains Mono', 'Cascadia Code', 'Consolas', 'monospace']
-      },
-      boxShadow: {
-        glow: '0 0 0 1px rgba(255,255,255,0.16), 0 8px 30px rgba(0,0,0,0.5)',
-        card: '0 1px 0 rgba(255,255,255,0.03) inset, 0 10px 28px rgba(0,0,0,0.32)'
       },
       keyframes: {
         fadeIn: { '0%': { opacity: '0', transform: 'translateY(4px)' }, '100%': { opacity: '1', transform: 'translateY(0)' } },

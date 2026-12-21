@@ -93,7 +93,7 @@ export function Topbar({ navigate, onMenu }: { navigate: PageProps['navigate']; 
   }
 
   return (
-    <header ref={rootRef} className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b border-line bg-base/90 px-4 backdrop-blur-md lg:px-8">
+    <header ref={rootRef} className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b border-line bg-base px-4 lg:px-8">
       <button onClick={onMenu} className="rounded-lg p-2 text-ink-muted transition hover:bg-white/5 hover:text-ink lg:hidden" aria-label="Ouvrir le menu">
         <Menu size={20} />
       </button>
@@ -109,7 +109,7 @@ export function Topbar({ navigate, onMenu }: { navigate: PageProps['navigate']; 
       <div className="ml-auto flex items-center gap-2">
         <button
           onClick={() => navigate('vps')}
-          className={cn('hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition hover:brightness-110 sm:flex', statusClass)}
+          className={cn('hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition sm:flex', statusClass)}
           title="État des connexions VPS"
         >
           <span className={cn('h-2 w-2 rounded-full', dotClass)} />
@@ -119,7 +119,7 @@ export function Topbar({ navigate, onMenu }: { navigate: PageProps['navigate']; 
         <div className="relative">
           <button
             onClick={() => setPanel(panel === 'notif' ? null : 'notif')}
-            className="relative rounded-xl border border-line bg-card/60 p-2.5 text-ink-muted transition hover:border-linehi hover:text-ink"
+            className="relative rounded-lg border border-line bg-transparent p-2.5 text-ink-muted transition hover:border-linehi hover:bg-white/[0.03] hover:text-ink"
             aria-label="Notifications"
           >
             <Bell size={17} />
@@ -130,7 +130,7 @@ export function Topbar({ navigate, onMenu }: { navigate: PageProps['navigate']; 
             ) : null}
           </button>
           {panel === 'notif' ? (
-            <div className="absolute right-0 top-12 z-30 w-[340px] overflow-hidden rounded-2xl border border-linehi bg-panel shadow-2xl animate-fadeIn">
+            <div className="absolute right-0 top-12 z-30 w-[340px] overflow-hidden rounded-xl border border-linehi bg-card shadow-2xl animate-fadeIn">
               <div className="flex items-center justify-between border-b border-line px-4 py-3">
                 <p className="text-sm font-semibold">Activités récentes</p>
                 <button onClick={() => { setPanel(null); navigate('installations') }} className="text-xs font-medium text-accent-soft hover:text-accent">
@@ -160,19 +160,19 @@ export function Topbar({ navigate, onMenu }: { navigate: PageProps['navigate']; 
 
         <button
           onClick={() => navigate('settings')}
-          className="rounded-xl border border-line bg-card/60 p-2.5 text-ink-muted transition hover:border-linehi hover:text-ink"
+          className="rounded-lg border border-line bg-transparent p-2.5 text-ink-muted transition hover:border-linehi hover:bg-white/[0.03] hover:text-ink"
           aria-label="Paramètres"
         >
           <Settings size={17} />
         </button>
 
         <div className="relative">
-          <button onClick={() => setPanel(panel === 'profile' ? null : 'profile')} className="flex items-center gap-2 rounded-xl border border-line bg-card/60 p-1.5 pr-2 transition hover:border-linehi">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-linehi bg-cardhi text-[11px] font-bold text-ink">AD</span>
+          <button onClick={() => setPanel(panel === 'profile' ? null : 'profile')} className="flex items-center gap-2 rounded-lg border border-line bg-transparent p-1.5 pr-2 transition hover:border-linehi hover:bg-white/[0.03]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-cardhi text-[11px] font-bold text-ink">AD</span>
             <ChevronDown size={14} className="text-ink-muted" />
           </button>
           {panel === 'profile' ? (
-            <div className="absolute right-0 top-12 z-30 w-60 overflow-hidden rounded-2xl border border-linehi bg-panel shadow-2xl animate-fadeIn">
+            <div className="absolute right-0 top-12 z-30 w-60 overflow-hidden rounded-xl border border-linehi bg-card shadow-2xl animate-fadeIn">
               <div className="border-b border-line px-4 py-3">
                 <p className="text-sm font-semibold">Administrateur local</p>
                 <p className="mt-0.5 text-xs text-ink-muted">Session Windows · NX-UTILITAIRE</p>

@@ -150,6 +150,11 @@ export function normalizeParams(installer: InstallerModule, raw: Record<string, 
   const out: Record<string, string> = {}
   for (const field of installer.fields) {
     let value = raw?.[field.key]
+    if (field.key === 'access_mode' && (value === undefined || value === null || String(value).trim() === '')) {
+      // Saved/legacy parameters without access_mode keep the legacy behaviour: domain when a domain is given.
+      const legacyDomain = raw?.domain === undefined || raw?.domain === null ? '' : String(raw.domain).trim()
+      value = legacyDomain ? 'domain' : 'ip'
+    }
     if (value === undefined || value === null) value = field.default ?? (field.type === 'checkbox' ? 'false' : '')
     let str = String(value)
     if (field.type === 'checkbox') str = str === 'true' || str === '1' || str === 'on' ? 'true' : 'false'
