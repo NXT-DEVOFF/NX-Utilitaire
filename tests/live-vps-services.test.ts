@@ -1,8 +1,9 @@
 // Live integration test #3 against a REAL Debian 12 VPS (root account). Skipped unless NX_LIVE_HOST and NX_LIVE_PASS are set.
 // It installs, verifies and removes (or cleans up) the 15 services added to the catalogue: PostgreSQL, Apache, Caddy, Adminer,
 // Traefik, Watchtower, Netdata, Beszel, Vaultwarden, Silo (S3), Gitea, WireGuard, Cloudflare Tunnel (invalid token refusal),
-// Nextcloud and GitLab CE. All Docker stacks use services.uninstallService (real uninstall flow); native services
-// (PostgreSQL, Apache, Caddy, Adminer, WireGuard) are removed with the same official commands/packages in cleanup.
+// Nextcloud and GitLab CE. All Docker stacks use services.uninstallService (real uninstall flow); supported native
+// services (Apache, Caddy, Adminer, WireGuard) are uninstalled through services.uninstallService too, while PostgreSQL
+// (database) is removed manually in cleanup.
 // Run it alone, after the other live tests (it must not run in parallel on the same VPS):
 //   NX_LIVE_HOST=203.0.113.10 NX_LIVE_PASS='...' npx vitest run tests/live-vps-services.test.ts
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
@@ -150,7 +151,7 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     expect(done.result.version).toMatch(/^\d+\.\d+/)
     expect(done.result.username).toBe('nx_pg_user')
     await expectService(id, 'systemd', false)
-    await expect(services.uninstallService(id)).rejects.toThrow(/À venir/)
+    await expect(services.uninstallService(id)).rejects.toThrow(/pas prise en charge/)
     const db = await execVps(vpsId, `runuser -u postgres -- psql -p 5432 -tAc "SELECT datname FROM pg_database WHERE datname='nx_pg_db'" | tr -d '[:space:]'`)
     expect(db.stdout.trim()).toBe('nx_pg_db')
     const login = await execVps(vpsId, `PGPASSWORD='PgPass_2026x' psql -h 127.0.0.1 -p 5432 -U nx_pg_user -d nx_pg_db -tAc 'SELECT 42;' | tr -d '[:space:]'`)
@@ -168,15 +169,19 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     const { id, done } = await deployAndWait('apache', 'distro', { port: '8088' }, 300000)
     expect(done.result.url).toBe(`http://${HOST}:8088`)
     expect(done.result.version).toMatch(/^2\.4\./)
-    await expectService(id, 'systemd', false)
-    await expect(services.uninstallService(id)).rejects.toThrow(/À venir/)
+    await expectService(id, 'systemd', true)
     const page = await execVps(vpsId, "curl -s -o /tmp/nx-apache.html -w '%{http_code}' --max-time 10 http://127.0.0.1:8088/; echo; grep -ci apache /tmp/nx-apache.html; rm -f /tmp/nx-apache.html")
     const [code, matches] = page.stdout.trim().split('\n').map((l) => l.trim())
     expect(code).toBe('200')
     expect(Number(matches)).toBeGreaterThan(0)
     const listen = await execVps(vpsId, "ss -ltnH | awk '{print $4}' | grep -c ':8088$' || true")
     expect(Number(listen.stdout.trim())).toBeGreaterThan(0)
-    await execVps(vpsId, 'systemctl disable --now apache2 >/dev/null 2>&1 || true; DEBIAN_FRONTEND=noninteractive apt-get purge -y apache2 apache2-bin apache2-data apache2-utils >/dev/null 2>&1 || true; apt-get autoremove -y >/dev/null 2>&1 || true; rm -rf /etc/apache2 /srv/nx-apache')
+    await services.uninstallService(id)
+    expect((await services.listServices()).some((s) => s.installationId === id)).toBe(false)
+    const meta = JSON.parse(engine.getInstallationRow(id).meta_json) as { uninstalled?: boolean }
+    expect(meta.uninstalled).toBe(true)
+    const gone = await execVps(vpsId, 'command -v apache2 >/dev/null 2>&1 && echo present || echo clean')
+    expect(gone.stdout.trim()).toBe('clean')
     await freePorts([8088])
   }, 330000)
 
@@ -188,14 +193,17 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     const { id, done } = await deployAndWait('caddy', 'stable', params, 360000)
     expect(done.result.url).toBe(`http://${HOST}:8088`)
     expect(done.result.version).toMatch(/^2\.\d+\.\d+/)
-    await expectService(id, 'systemd', false)
+    await expectService(id, 'systemd', true)
     const caddyfile = await execVps(vpsId, 'cat /etc/caddy/Caddyfile')
     expect(caddyfile.stdout).toContain(':8088 {')
     expect(caddyfile.stdout).toContain('file_server')
     expect(caddyfile.stdout).not.toContain('reverse_proxy')
     const page = await execVps(vpsId, "curl -s --max-time 10 http://127.0.0.1:8088/ | grep -c 'NX-UTILITAIRE'")
     expect(Number(page.stdout.trim())).toBeGreaterThan(0)
-    await execVps(vpsId, 'systemctl disable --now caddy >/dev/null 2>&1 || true; DEBIAN_FRONTEND=noninteractive apt-get purge -y caddy >/dev/null 2>&1 || true; rm -f /etc/apt/sources.list.d/caddy-stable.list /usr/share/keyrings/caddy-stable-archive-keyring.gpg; apt-get update >/dev/null 2>&1 || true; rm -rf /etc/caddy /srv/nxcaddy /var/lib/caddy /var/log/caddy')
+    await services.uninstallService(id)
+    expect((await services.listServices()).some((s) => s.installationId === id)).toBe(false)
+    const gone = await execVps(vpsId, 'command -v caddy >/dev/null 2>&1 && echo present || echo clean')
+    expect(gone.stdout.trim()).toBe('clean')
     await freePorts([8088])
   }, 390000)
 
@@ -211,7 +219,7 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     expect(done.result.url).toBe(`http://${HOST}:8089`)
     expect(done.result.version).toBe(version)
     expect(done.result.username).toBe('dbadmin')
-    await expectService(id, 'systemd', false)
+    await expectService(id, 'systemd', true)
     const noAuth = await execVps(vpsId, "curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://127.0.0.1:8089/ || true")
     expect(noAuth.stdout.trim()).toBe('401')
     const auth = await execVps(
@@ -232,6 +240,10 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     )
     expect(pma.stdout.trim(), 'vhost phpMyAdmin toujours servi (HTTP 401 attendu)').toBe('401')
     expect(logsText(id)).not.toContain('AdminerWeb_2026')
+    await services.uninstallService(id)
+    expect((await services.listServices()).some((s) => s.installationId === id)).toBe(false)
+    const gone = await execVps(vpsId, 'test ! -e /usr/share/adminer/index.php && test ! -e /etc/nginx/sites-enabled/nx-adminer.conf && echo clean || echo present')
+    expect(gone.stdout.trim()).toBe('clean')
   }, 450000)
 
   it('installe Traefik v3.8 (ports personnalisés), vérifie le tableau de bord protégé (401/200) puis désinstalle', async () => {
@@ -416,8 +428,7 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     }
     const { id, done } = await deployAndWait('wireguard', 'distro', params, 360000)
     expect(done.result.version).toContain('wireguard-tools')
-    await expectService(id, 'systemd', false)
-    await expect(services.uninstallService(id)).rejects.toThrow(/À venir/)
+    await expectService(id, 'systemd', true)
     const show = await execVps(vpsId, 'wg show wg0')
     expect(show.stdout).toContain('interface: wg0')
     expect(show.stdout).toContain('listening port: 51820')
@@ -437,6 +448,10 @@ live('VPS réel — 15 nouveaux services (installation, vérification, désinsta
     // The generated server private key never appears in the installation logs.
     const srvPriv = await execVps(vpsId, 'cat /etc/wireguard/server_private.key')
     expect(logsText(id)).not.toContain(srvPriv.stdout.trim())
+    await services.uninstallService(id)
+    expect((await services.listServices()).some((s) => s.installationId === id)).toBe(false)
+    const gone = await execVps(vpsId, 'systemctl is-active --quiet wg-quick@wg0 2>/dev/null && echo present || echo clean; test ! -e /etc/wireguard/wg0.conf && echo conf-clean || echo conf-present')
+    expect(gone.stdout.trim().split('\n').map((l) => l.trim())).toEqual(['clean', 'conf-clean'])
   }, 390000)
 
   it('Cloudflare Tunnel : refuse un jeton invalide avec un message clair, sans jamais journaliser le jeton', async () => {

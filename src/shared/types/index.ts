@@ -135,10 +135,12 @@ export interface ParamField {
   default?: string
   placeholder?: string
   help?: string
-  options?: { label: string; value: string }[]
+  options?: { label: string; value: string; description?: string }[]
   group?: 'general' | 'domain' | 'access' | 'database' | 'advanced'
   /** Field only shown when this access mode is selected (installers with an access_mode field). */
   accessOnly?: 'ip' | 'domain'
+  /** Optional wizard notice shown when the IP/local access mode is selected. */
+  ipAccessNotice?: string
   validate?: string
   min?: number
   max?: number
@@ -175,7 +177,7 @@ export interface InstallerMeta {
   units?: string[]
   composeDir?: string
   uninstallable?: boolean
-  supportsUpdate?: boolean
+  updatedAt?: string
   uninstalled?: boolean
   uninstalledAt?: string
   result?: InstallerResultSummary
@@ -277,6 +279,47 @@ export interface CertInfo {
   message: string
 }
 
+export interface CloudflareStatus {
+  configured: boolean
+  verified: boolean
+  verifiedAt: string
+  message: string
+}
+
+export interface CloudflareDnsResult {
+  domainId: string
+  domain: string
+  zoneName: string
+  action: 'created' | 'updated' | 'unchanged'
+  content: string
+  message: string
+}
+
+export interface DomainProxyInput {
+  domainId: string
+  port: number
+  ssl: boolean
+  email?: string
+}
+
+export interface DomainProxyResult {
+  domainId: string
+  domain: string
+  upstreamPort: number
+  ssl: boolean
+  configFile: string
+  url: string
+  certificateExpiresAt?: string
+  message: string
+}
+
+export interface CertificateRenewalResult {
+  domainId: string
+  domain: string
+  expiresAt: string
+  message: string
+}
+
 export interface Backup {
   id: string
   vpsId: string
@@ -292,7 +335,40 @@ export interface Backup {
   createdAt: string
 }
 
+export type BackupScheduleFrequency = 'daily' | 'hours'
+
+export interface BackupSchedule {
+  id: string
+  vpsId: string
+  vpsName: string
+  label: string
+  includes: string[]
+  frequency: BackupScheduleFrequency
+  timeOfDay: string
+  intervalHours: number
+  enabled: boolean
+  nextRunAt: string
+  lastRunAt: string
+  lastStatus: '' | 'success' | 'failed'
+  lastError: string
+  lastBackupId: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface BackupScheduleInput {
+  id?: string
+  vpsId: string
+  label: string
+  includes: string[]
+  frequency: BackupScheduleFrequency
+  timeOfDay?: string
+  intervalHours?: number
+  enabled?: boolean
+}
+
 export type ServiceStatus = 'running' | 'stopped' | 'unknown' | 'partial'
+export type ServiceUpdateKind = 'none' | 'version' | 'image'
 
 export interface ServiceInfo {
   installationId: string
@@ -308,6 +384,9 @@ export interface ServiceInfo {
   installedAt: string
   type: 'systemd' | 'docker'
   uninstallable: boolean
+  updatable: boolean
+  updateKind: ServiceUpdateKind
+  updatedAt?: string
   installedVersion?: string
   latestVersion?: string
   updateAvailable?: boolean
@@ -439,6 +518,14 @@ export interface NxApi {
     checkDns(name: string, vpsId?: string): Promise<DnsCheck>
     checkPorts(host: string): Promise<PortCheck[]>
     checkCert(name: string): Promise<CertInfo>
+    configureProxy(input: DomainProxyInput): Promise<DomainProxyResult>
+    renewCert(domainId: string): Promise<CertificateRenewalResult>
+  }
+  cloudflare: {
+    status(): Promise<CloudflareStatus>
+    saveToken(token: string): Promise<CloudflareStatus>
+    removeToken(): Promise<CloudflareStatus>
+    applyDns(domainId: string): Promise<CloudflareDnsResult>
   }
   backups: {
     list(): Promise<Backup[]>
@@ -446,6 +533,10 @@ export interface NxApi {
     download(id: string): Promise<Backup>
     verify(id: string): Promise<Backup>
     remove(id: string): Promise<void>
+    schedules(): Promise<BackupSchedule[]>
+    saveSchedule(input: BackupScheduleInput): Promise<BackupSchedule>
+    removeSchedule(id: string): Promise<void>
+    runScheduleNow(id: string): Promise<BackupSchedule>
   }
   services: {
     list(): Promise<ServiceInfo[]>
@@ -453,6 +544,7 @@ export interface NxApi {
     action(installationId: string, action: 'start' | 'stop' | 'restart'): Promise<ServiceInfo>
     logs(installationId: string): Promise<string>
     uninstall(installationId: string): Promise<void>
+    update(installationId: string): Promise<ServiceInfo>
     checkUpdates(): Promise<ServiceInfo[]>
   }
   events: {

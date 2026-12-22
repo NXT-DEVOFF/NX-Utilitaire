@@ -181,7 +181,6 @@ echo "Tableau de bord protégé par HTTP Basic (401 sans identifiants)."
       meta: {
         units: ['docker'],
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url: `http://${ctx.vps.host}:${ports[2]}/dashboard/`,

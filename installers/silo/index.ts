@@ -177,7 +177,6 @@ echo "Silo opérationnel (API S3 $NX_API_PORT, console $NX_CONSOLE_PORT)."
       meta: {
         units: accessUnits(access, ['docker']),
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url: consoleUrl,

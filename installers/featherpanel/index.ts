@@ -190,7 +190,7 @@ export const featherPanelInstaller: InstallerModule = {
     const { freePorts, reusableNginxPorts } = accessHostPorts(access, portErr ? [] : [port])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
-      versions: { ubuntu: ['22.04', '24.04', '25.04', '25.10', '26.04'], debian: ['11', '12', '13'] },
+      minVersions: { ubuntu: '22.04', debian: '11' },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 1024,
       minDiskGb: 4,
@@ -278,7 +278,7 @@ done
         title: 'Installation de Nginx et configuration du proxy (modèle officiel FeatherPanel)',
         description: 'Proxy vers 127.0.0.1:port, WebSockets, envois jusqu’à 250 Mo, buffers adaptés aux en-têtes Next.js',
         script: `if ! command -v apt-get >/dev/null 2>&1; then
-  echo "Distribution non prise en charge : Ubuntu ou Debian est requis." >&2; exit 1
+  echo "Distribution non prise en charge : APT (Ubuntu, Debian et dérivés) est requis." >&2; exit 1
 fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
@@ -353,7 +353,6 @@ case "$CODE" in ${HTTP_OK}) echo "Accès par le domaine opérationnel (${scheme}
       meta: {
         units: domain ? ['docker', 'nginx'] : ['docker'],
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url,

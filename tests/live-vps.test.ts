@@ -161,7 +161,7 @@ live('VPS réel — parcours complet', () => {
     expect(pre.ok, JSON.stringify(pre.checks)).toBe(true)
   }, 60000)
 
-  it('installe Redis réellement via APT, puis arrête et redémarre le service systemd', async () => {
+  it('installe Redis réellement via APT, arrête et redémarre le service systemd puis le désinstalle', async () => {
     const started = await engine.startDeployments({ softwareId: 'redis', vpsIds: [vpsId], version: 'distro', params: {}, simulate: false })
     redisInstallId = started[0].id
     const done = await waitInstallation(redisInstallId, 300000)
@@ -170,9 +170,8 @@ live('VPS réel — parcours complet', () => {
     const redis = list.find((s) => s.installationId === redisInstallId)
     expect(redis, JSON.stringify(list)).toBeDefined()
     expect(redis!.type).toBe('systemd')
-    expect(redis!.uninstallable).toBe(false)
+    expect(redis!.uninstallable).toBe(true)
     expect(redis!.status).toBe('running')
-    await expect(services.uninstallService(redisInstallId)).rejects.toThrow(/À venir/)
 
     const stopped = await services.serviceAction(redisInstallId, 'stop')
     expect(stopped.status).toBe('stopped')
@@ -183,6 +182,10 @@ live('VPS réel — parcours complet', () => {
     expect(logs).toMatch(/redis/i)
     const ping = await execVps(vpsId, "redis-cli ping 2>/dev/null || true")
     expect(ping.stdout.trim()).toBe('PONG')
+    await services.uninstallService(redisInstallId)
+    expect((await services.listServices()).some((s) => s.installationId === redisInstallId)).toBe(false)
+    const gone = await execVps(vpsId, 'command -v redis-server >/dev/null 2>&1 && echo present || echo clean')
+    expect(gone.stdout.trim()).toBe('clean')
   }, 330000)
 
   it('installe MariaDB réellement et crée la base et l’utilisateur SQL demandés', async () => {

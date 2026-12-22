@@ -3,15 +3,67 @@ import { decryptSecret } from '../security/secretStore'
 import { Redactor, collectSecrets } from '../security/redact'
 import { addActivity, audit } from '../security/audit'
 import { emitEvent } from '../ipc/events'
-import { getInstallationRow, runAdhocSteps, type InstallationRow } from '../deployment/engine'
+import { addLog, getInstallationRow, runAdhocSteps, type InstallationRow } from '../deployment/engine'
 import { getInstaller } from '../deployment/registry'
-import { getVpsCredentials } from '../ssh/vpsService'
+import { composeUpdateSteps } from '../deployment/installerKit'
+import { getVps, getVpsCredentials } from '../ssh/vpsService'
 import { execVps } from '../ssh/scriptRunner'
 import { compareVersions } from '../updates/versionService'
 import { secretFieldKeys, shellSingleQuote } from '@shared/validators'
 import { SOFTWARE_BY_ID } from '@shared/catalog'
-import type { InstallerContext } from '@shared/interfaces/installer'
-import type { InstallerMeta, InstallerResultSummary, ServiceInfo, ServiceStatus } from '@shared/types'
+import type { InstallerContext, InstallerModule, PlanStep } from '@shared/interfaces/installer'
+import type { InstallerMeta, InstallerResultSummary, ServiceInfo, ServiceStatus, ServiceUpdateKind, Vps } from '@shared/types'
+
+// Native installers expose uninstall() only when supported; Docker stacks also require their stored metadata.
+function canUninstall(meta: InstallerMeta, installer: InstallerModule | null): boolean {
+  if (!installer?.uninstall) return false
+  if (meta.composeDir) return Boolean(meta.uninstallable)
+  return true
+}
+
+function normalizedVersion(version: string | undefined): string {
+  return (version ?? '').trim().replace(/^v/i, '')
+}
+
+function hasNewerVersion(installed: string | undefined, latest: string | undefined): boolean {
+  const a = normalizedVersion(installed)
+  const b = normalizedVersion(latest)
+  return /^\d+\.\d+/.test(a) && /^\d+\.\d+/.test(b) && compareVersions(a, b) < 0
+}
+
+// Compose stacks excluded from one-click image updates: Silo uses an immutable pinned release,
+// FeatherPanel's official Compose file is downloaded (pull would not refresh it), and
+// Nextcloud/GitLab can require major-version upgrade steps and a backup.
+const IMAGE_UPDATE_EXCLUDED = new Set(['featherpanel', 'gitlab', 'nextcloud', 'silo'])
+
+// Dedicated update() steps exist only for supported native services; other Docker Compose stacks
+// can pull their latest images for the existing tags.
+function serviceUpdateKind(meta: InstallerMeta, installer: InstallerModule | null): ServiceUpdateKind {
+  if (installer?.update) return 'version'
+  if (meta.composeDir && meta.uninstallable && installer && !IMAGE_UPDATE_EXCLUDED.has(installer.id)) return 'image'
+  return 'none'
+}
+
+const activeServiceOps = new Set<string>()
+
+function acquireServiceOp(installationId: string): void {
+  if (activeServiceOps.has(installationId)) throw new Error('Une opération est déjà en cours sur ce service.')
+  activeServiceOps.add(installationId)
+}
+
+function makeServiceCtx(vps: Vps, params: Record<string, string>, version: string, exec: InstallerContext['exec']): InstallerContext {
+  return {
+    vps: { id: vps.id, name: vps.name, host: vps.host, port: vps.port, username: vps.username, domain: params.domain || vps.domain || '' },
+    params,
+    version,
+    isSimulation: false,
+    exec
+  }
+}
+
+function unavailableExec(): Promise<never> {
+  return Promise.reject(new Error('Exécution distante indisponible à cette étape.'))
+}
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback
@@ -42,6 +94,7 @@ function baseServiceInfo(row: InstallationRow & { meta: InstallerMeta; result: I
       return null
     }
   })()
+  const updateKind = serviceUpdateKind(row.meta, installer)
   return {
     installationId: row.id,
     softwareId: row.software_id,
@@ -55,7 +108,10 @@ function baseServiceInfo(row: InstallationRow & { meta: InstallerMeta; result: I
     detail: '',
     installedAt: row.finished_at ?? row.created_at,
     type: isDocker ? 'docker' : 'systemd',
-    uninstallable: Boolean(isDocker && row.meta.uninstallable && installer?.uninstall)
+    uninstallable: canUninstall(row.meta, installer),
+    updatable: updateKind !== 'none',
+    updateKind,
+    ...(row.meta.updatedAt ? { updatedAt: row.meta.updatedAt } : {})
   }
 }
 
@@ -130,6 +186,7 @@ export async function getServiceStatus(installationId: string): Promise<ServiceI
 
 export async function serviceAction(installationId: string, action: 'start' | 'stop' | 'restart'): Promise<ServiceInfo> {
   if (!['start', 'stop', 'restart'].includes(action)) throw new Error('Action invalide.')
+  if (activeServiceOps.has(installationId)) throw new Error('Une opération est déjà en cours sur ce service.')
   const parsed = serviceRows().find((r) => r.id === installationId)
   if (!parsed) throw new Error('Service introuvable ou désinstallé.')
   if (parsed.meta.composeDir) {
@@ -185,13 +242,23 @@ export async function getServiceLogs(installationId: string): Promise<string> {
 }
 
 export async function uninstallService(installationId: string): Promise<void> {
+  acquireServiceOp(installationId)
+  try {
+    await uninstallServiceUnlocked(installationId)
+  } finally {
+    activeServiceOps.delete(installationId)
+  }
+}
+
+async function uninstallServiceUnlocked(installationId: string): Promise<void> {
   const row = getInstallationRow(installationId)
   if (row.status !== 'success' || row.simulation) throw new Error('Ce service n’est pas installé (installation non réussie).')
   const meta = parseJson<InstallerMeta>(row.meta_json, {})
   if (meta.uninstalled) throw new Error('Ce service est déjà désinstallé.')
   const installer = getInstaller(row.installer_id)
-  if (!installer.uninstall) throw new Error('La désinstallation n’est pas prise en charge pour ce logiciel (À venir).')
-  if (!meta.composeDir || !meta.uninstallable) throw new Error('La désinstallation n’est pas prise en charge pour ce logiciel (À venir).')
+  if (!installer.uninstall || !canUninstall(meta, installer)) {
+    throw new Error('La désinstallation n’est pas prise en charge pour ce logiciel (base de données ou service partagé).')
+  }
   const params = parseJson<Record<string, string>>(decryptSecret(row.params_enc) || '{}', {})
   const publicParams = parseJson<Record<string, string>>(row.public_params_json, {})
   const mergedParams = { ...params, ...publicParams }
@@ -216,6 +283,89 @@ export async function uninstallService(installationId: string): Promise<void> {
   flush()
 }
 
+export async function updateService(installationId: string): Promise<ServiceInfo> {
+  acquireServiceOp(installationId)
+  try {
+    return await updateServiceUnlocked(installationId)
+  } finally {
+    activeServiceOps.delete(installationId)
+  }
+}
+
+async function updateServiceUnlocked(installationId: string): Promise<ServiceInfo> {
+  const row = serviceRows().find((r) => r.id === installationId)
+  if (!row) throw new Error('Service introuvable ou désinstallé.')
+  const installer = getInstaller(row.installer_id)
+  const kind = serviceUpdateKind(row.meta, installer)
+  if (kind === 'none') {
+    throw new Error('La mise à jour n’est pas prise en charge pour ce logiciel (base de données, Pterodactyl, paquet système ou Docker).')
+  }
+  const params = parseJson<Record<string, string>>(decryptSecret(row.params_enc) || '{}', {})
+  const mergedParams = { ...params, ...row.publicParams }
+  let targetVersion = row.version
+  let steps: PlanStep[]
+  let vps: Vps | null = null
+  const installed = row.result.version ?? row.version
+  if (kind === 'version') {
+    if (!installer.update) throw new Error('La mise à jour n’est pas prise en charge pour ce logiciel.')
+    const versions = await installer.getAvailableVersions()
+    const latest = versions[0]?.value
+    if (!latest) throw new Error('Aucune version officielle disponible pour ce logiciel.')
+    if (!hasNewerVersion(installed, latest)) throw new Error(`Ce service est déjà à jour (version ${installed}).`)
+    targetVersion = latest
+    vps = getVps(row.vps_id)
+    const ctx = makeServiceCtx(vps, mergedParams, targetVersion, unavailableExec)
+    steps = await installer.update(ctx)
+  } else {
+    const dir = row.meta.composeDir
+    if (!dir) throw new Error('Répertoire de la pile Docker introuvable.')
+    steps = composeUpdateSteps(dir)
+  }
+  if (!steps.length) throw new Error('Aucune étape de mise à jour définie.')
+  await runAdhocSteps(installationId, steps, 'Mise à jour')
+
+  const now = new Date().toISOString()
+  const nextMeta: InstallerMeta = { ...row.meta, updatedAt: now }
+  if (kind === 'version' && installer.update) {
+    const activeVps = vps ?? getVps(row.vps_id)
+    const verifyCtx = makeServiceCtx(activeVps, mergedParams, targetVersion, (command, opts) =>
+      execVps(row.vps_id, command, { sudo: opts?.sudo ?? true, timeoutMs: opts?.timeoutMs })
+    )
+    const verify = await installer.verifyInstallation(verifyCtx)
+    if (!verify.ok) {
+      const detail = verify.checks
+        .filter((c) => c.status !== 'ok')
+        .map((c) => `${c.label}${c.detail ? ` (${c.detail})` : ''}`)
+        .join(' ; ')
+      const message = `Vérification après mise à jour échouée : ${detail || 'le service ne répond pas comme attendu.'}`
+      addLog(installationId, 'error', message, 'update-verify', 'Vérification après mise à jour')
+      flush()
+      throw new Error(message)
+    }
+    const actual = verify.version ?? targetVersion
+    nextMeta.result = { ...(row.meta.result ?? {}), version: actual }
+    run('UPDATE installations SET version = ?, result_json = ?, meta_json = ? WHERE id = ?', [
+      targetVersion,
+      JSON.stringify({ ...row.result, version: actual }),
+      JSON.stringify(nextMeta),
+      installationId
+    ])
+    addActivity('service', 'success', `${row.software_name} mis à jour (${installed} → ${targetVersion}) sur « ${row.vps_name} »`, row.vps_id, row.vps_name)
+    audit('service.update', `${row.software_name} mis à jour de ${installed} à ${targetVersion} sur ${row.vps_name}`)
+  } else {
+    run('UPDATE installations SET meta_json = ? WHERE id = ?', [JSON.stringify(nextMeta), installationId])
+    addActivity('service', 'success', `Images de ${row.software_name} mises à jour sur « ${row.vps_name} »`, row.vps_id, row.vps_name)
+    audit('service.update', `Images de ${row.software_name} mises à jour sur ${row.vps_name}`)
+  }
+  emitEvent({ type: 'activity' })
+  flush()
+  const info = await getServiceStatus(installationId)
+  info.updateAvailable = false
+  info.updateError = undefined
+  if (kind === 'version') info.latestVersion = info.installedVersion
+  return info
+}
+
 export async function checkServiceUpdates(): Promise<ServiceInfo[]> {
   const rows = serviceRows()
   const out: ServiceInfo[] = []
@@ -231,13 +381,7 @@ export async function checkServiceUpdates(): Promise<ServiceInfo[]> {
       const versions = await installer.getAvailableVersions()
       const latest = versions[0]?.value
       info.latestVersion = latest
-      const installedNorm = (installed ?? '').replace(/^v/i, '')
-      const latestNorm = (latest ?? '').replace(/^v/i, '')
-      if (/^\d+\.\d+/.test(installedNorm) && /^\d+\.\d+/.test(latestNorm)) {
-        info.updateAvailable = compareVersions(installedNorm, latestNorm) < 0
-      } else {
-        info.updateAvailable = false
-      }
+      info.updateAvailable = hasNewerVersion(installed, latest)
     } catch (err) {
       info.updateError = err instanceof Error ? err.message : String(err)
     }

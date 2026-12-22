@@ -138,7 +138,6 @@ echo "Grafana opérationnel."
       meta: {
         units: accessUnits(access, ['docker']),
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url,

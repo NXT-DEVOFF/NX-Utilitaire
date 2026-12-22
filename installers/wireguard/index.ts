@@ -92,7 +92,7 @@ export const wireguardInstaller: InstallerModule = {
     const portErr = validatePort(port)
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
-      versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
+      minVersions: { ubuntu: '20.04', debian: '11' },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 256,
       minDiskGb: 1,
@@ -205,8 +205,7 @@ echo "Interface de sortie NAT : \${IFACE:-aucune}"
       steps,
       meta: {
         units: ['wg-quick@wg0'],
-        supportsUpdate: false,
-        uninstallable: false,
+        uninstallable: true,
         result: {
           version: 'distro',
           notes: [
@@ -260,5 +259,22 @@ echo "Interface de sortie NAT : \${IFACE:-aucune}"
         'Ouvrez le port UDP dans le pare-feu du VPS si nécessaire (aucune règle de pare-feu n’est modifiée automatiquement).'
       ]
     }
+  },
+
+  async uninstall() {
+    return [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation de WireGuard (interface wg0)',
+        description: 'Arrête et supprime l’interface wg0, la configuration, les clés et le réglage sysctl dédié. Les paquets et le routage global ne sont pas modifiés.',
+        script: `systemctl disable --now wg-quick@wg0 >/dev/null 2>&1 || true
+wg-quick down wg0 >/dev/null 2>&1 || true
+rm -f /etc/wireguard/wg0.conf /etc/wireguard/server_private.key /etc/sysctl.d/99-nx-wireguard.conf
+rmdir /etc/wireguard 2>/dev/null || true
+echo "Interface WireGuard wg0 supprimée."
+`,
+        verify: '! systemctl is-active --quiet wg-quick@wg0 2>/dev/null && test ! -e /etc/wireguard/wg0.conf && echo "WireGuard retiré"'
+      }
+    ]
   }
 }

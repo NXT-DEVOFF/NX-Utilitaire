@@ -82,7 +82,7 @@ export const caddyInstaller: InstallerModule = {
     const ports = mode === 'domain' ? [80, 443] : portErr ? [] : [port]
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
-      versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
+      minVersions: { ubuntu: '20.04', debian: '11' },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 256,
       minDiskGb: 1,
@@ -212,8 +212,7 @@ echo "Caddy répond (HTTP 200)."
       steps,
       meta: {
         units: ['caddy'],
-        supportsUpdate: false,
-        uninstallable: false,
+        uninstallable: true,
         result: {
           url,
           adminUrl: url,
@@ -271,5 +270,26 @@ echo "Caddy répond (HTTP 200)."
         'Configuration : /etc/caddy/Caddyfile.'
       ]
     }
+  },
+
+  async uninstall() {
+    return [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation de Caddy',
+        description: 'Arrête Caddy, retire le paquet, le dépôt APT officiel, le Caddyfile et le site /srv/nxcaddy.',
+        script: `systemctl disable --now caddy >/dev/null 2>&1 || true
+if command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y caddy >/dev/null 2>&1 || apt-get remove -y caddy
+else
+  echo "Distribution non prise en charge." >&2; exit 1
+fi
+rm -f /etc/apt/sources.list.d/caddy-stable.list /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+rm -rf /srv/nxcaddy /etc/caddy /var/lib/caddy
+echo "Caddy désinstallé."
+`,
+        verify: '! systemctl is-active --quiet caddy 2>/dev/null && ! command -v caddy >/dev/null 2>&1 && echo "Caddy retiré"'
+      }
+    ]
   }
 }

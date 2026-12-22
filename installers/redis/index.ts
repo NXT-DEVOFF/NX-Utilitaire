@@ -77,7 +77,7 @@ systemctl restart redis-server
           verify: `if [ -n "$NX_REDIS_PASSWORD" ]; then REDISCLI_AUTH="$NX_REDIS_PASSWORD" redis-cli ping | grep -q PONG; else redis-cli ping | grep -q PONG; fi`
         }
       ],
-      meta: { units: ['redis-server'], supportsUpdate: false, uninstallable: false }
+      meta: { units: ['redis-server'], uninstallable: true }
     }
   },
 
@@ -117,5 +117,30 @@ echo "VERSION=$(redis-server --version 2>/dev/null | sed 's/.*v=\\([^ ]*\\).*/\\
         'Redis écoute sur 127.0.0.1:6379.'
       ]
     }
+  },
+
+  async uninstall() {
+    return [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation de Redis',
+        description: 'Refuse si Pterodactyl est installé sur ce VPS (Redis fait partie de ses dépendances).',
+        script: `if [ -f /var/www/pterodactyl/artisan ]; then
+  echo "Pterodactyl utilise Redis sur ce VPS. Désinstallez Pterodactyl d’abord." >&2
+  exit 1
+fi
+systemctl disable --now redis-server >/dev/null 2>&1 || true
+if command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y redis-server redis-tools >/dev/null 2>&1 || apt-get remove -y redis-server
+elif command -v dnf >/dev/null 2>&1; then
+  dnf remove -y redis
+else
+  echo "Distribution non prise en charge." >&2; exit 1
+fi
+echo "Redis désinstallé (données et configuration conservées)."
+`,
+        verify: '! systemctl is-active --quiet redis-server 2>/dev/null && ! command -v redis-server >/dev/null 2>&1 && echo "Redis retiré"'
+      }
+    ]
   }
 }

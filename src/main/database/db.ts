@@ -107,6 +107,12 @@ function migrate(): void {
       type TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS cloudflare_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      token_enc TEXT NOT NULL,
+      token_id TEXT NOT NULL DEFAULT '',
+      verified_at TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS backups (
       id TEXT PRIMARY KEY,
       vps_id TEXT NOT NULL,
@@ -120,6 +126,24 @@ function migrate(): void {
       status TEXT NOT NULL,
       note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS backup_schedules (
+      id TEXT PRIMARY KEY,
+      vps_id TEXT NOT NULL,
+      vps_name TEXT NOT NULL DEFAULT '',
+      label TEXT NOT NULL,
+      includes_json TEXT NOT NULL DEFAULT '[]',
+      frequency TEXT NOT NULL,
+      time_of_day TEXT NOT NULL DEFAULT '',
+      interval_hours INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      next_run_at TEXT NOT NULL,
+      last_run_at TEXT NOT NULL DEFAULT '',
+      last_status TEXT NOT NULL DEFAULT '',
+      last_error TEXT NOT NULL DEFAULT '',
+      last_backup_id TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1,4 +1,4 @@
-import type { InstallerContext, InstallerModule, PlanResult } from '../../src/shared/interfaces/installer'
+import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import { check, collectHost, dockerInstallStep, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
 import { githubReleases } from '../../src/main/updates/versionService'
@@ -171,8 +171,7 @@ echo "Vérifiez dans le panel que le nœud est en ligne (voyant vert)."
       ],
       meta: {
         units: ['docker', 'wings'],
-        supportsUpdate: false,
-        uninstallable: false,
+        uninstallable: true,
         result: {
           notes: [
             'Le domaine, les ports et le certificat SSL du nœud proviennent de la configuration du panel (jeton).',
@@ -213,5 +212,71 @@ echo "Vérifiez dans le panel que le nœud est en ligne (voyant vert)."
         ctx.params.docker_network ? `Réseau Docker : ${ctx.params.docker_network}` : 'Réseau Docker : configuration par défaut de Wings.'
       ]
     }
+  },
+
+  async update(ctx: InstallerContext): Promise<PlanStep[]> {
+    const version = ctx.version
+    if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error('Version Wings invalide.')
+    return [
+      {
+        id: 'update',
+        title: `Mise à jour de Wings vers ${version}`,
+        description: 'Télécharge le binaire officiel, le valide, remplace /usr/local/bin/wings puis redémarre le service. La configuration du nœud et les données des serveurs sont conservées.',
+        env: { NX_VERSION: version },
+        script: `test -s /etc/pterodactyl/config.yml
+ARCH=$(uname -m)
+if [ "$ARCH" = "x86_64" ]; then WARCH=amd64; elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then WARCH=arm64; else echo "Architecture non prise en charge : $ARCH" >&2; exit 1; fi
+TMP=$(mktemp /tmp/nx-wings-update.XXXXXX)
+if ! curl -fsSL -o "$TMP" "https://github.com/pterodactyl/wings/releases/download/\${NX_VERSION}/wings_linux_\${WARCH}"; then
+  rm -f "$TMP"
+  echo "Téléchargement de Wings échoué." >&2
+  exit 1
+fi
+chmod 755 "$TMP"
+if ! "$TMP" --version; then
+  rm -f "$TMP"
+  echo "Binaire Wings invalide." >&2
+  exit 1
+fi
+OLD=/usr/local/bin/wings.nx-old
+rm -f "$OLD"
+if [ -f /usr/local/bin/wings ]; then mv /usr/local/bin/wings "$OLD"; fi
+mv -f "$TMP" /usr/local/bin/wings
+restore_wings() {
+  journalctl -u wings.service -n 30 --no-pager >&2 || true
+  if [ -f "$OLD" ]; then
+    mv -f "$OLD" /usr/local/bin/wings
+    systemctl restart wings.service >/dev/null 2>&1 || true
+    echo "Wings n’a pas redémarré : ancien binaire restauré." >&2
+  else
+    echo "Wings n’a pas redémarré." >&2
+  fi
+}
+if ! systemctl restart wings.service; then restore_wings; exit 1; fi
+sleep 4
+if ! systemctl is-active --quiet wings.service; then restore_wings; exit 1; fi
+rm -f "$OLD"
+echo "Wings \${NX_VERSION} installé."
+`,
+        verify: '/usr/local/bin/wings --version && systemctl is-active --quiet wings.service && test -s /etc/pterodactyl/config.yml && echo "Wings opérationnel"'
+      }
+    ]
+  },
+
+  async uninstall() {
+    return [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation de Wings',
+        description: 'Retire le service, le binaire et la configuration du nœud. Docker et les données des serveurs (/var/lib/pterodactyl) sont conservés.',
+        script: `systemctl disable --now wings.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/wings.service /usr/local/bin/wings
+rm -rf /etc/pterodactyl
+systemctl daemon-reload
+echo "Wings désinstallé (Docker et les volumes des serveurs sont conservés)."
+`,
+        verify: '! systemctl is-active --quiet wings.service 2>/dev/null && test ! -e /usr/local/bin/wings && test ! -e /etc/systemd/system/wings.service && echo "Wings retiré"'
+      }
+    ]
   }
 }

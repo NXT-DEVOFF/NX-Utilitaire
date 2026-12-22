@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AuthType, InstallArgs, NxApi, NxEvent, Settings, VpsInput, VpsTestInput } from '../shared/types'
+import type { AuthType, BackupScheduleInput, InstallArgs, NxApi, NxEvent, Settings, VpsInput, VpsTestInput } from '../shared/types'
 
 // Only these explicitly listed channels are reachable from the renderer.
 // No Node.js, fs, ssh2 or Electron API is exposed.
@@ -51,14 +51,26 @@ const api: NxApi = {
     remove: (id: string) => ipcRenderer.invoke('domains:remove', id),
     checkDns: (name: string, vpsId?: string) => ipcRenderer.invoke('domains:checkDns', name, vpsId),
     checkPorts: (host: string) => ipcRenderer.invoke('domains:checkPorts', host),
-    checkCert: (name: string) => ipcRenderer.invoke('domains:checkCert', name)
+    checkCert: (name: string) => ipcRenderer.invoke('domains:checkCert', name),
+    configureProxy: (input: { domainId: string; port: number; ssl: boolean; email?: string }) => ipcRenderer.invoke('domains:configureProxy', input),
+    renewCert: (domainId: string) => ipcRenderer.invoke('domains:renewCert', domainId)
+  },
+  cloudflare: {
+    status: () => ipcRenderer.invoke('cloudflare:status'),
+    saveToken: (token: string) => ipcRenderer.invoke('cloudflare:saveToken', token),
+    removeToken: () => ipcRenderer.invoke('cloudflare:removeToken'),
+    applyDns: (domainId: string) => ipcRenderer.invoke('cloudflare:applyDns', domainId)
   },
   backups: {
     list: () => ipcRenderer.invoke('backups:list'),
     create: (args: { vpsId: string; label: string; includes: string[] }) => ipcRenderer.invoke('backups:create', args),
     download: (id: string) => ipcRenderer.invoke('backups:download', id),
     verify: (id: string) => ipcRenderer.invoke('backups:verify', id),
-    remove: (id: string) => ipcRenderer.invoke('backups:remove', id)
+    remove: (id: string) => ipcRenderer.invoke('backups:remove', id),
+    schedules: () => ipcRenderer.invoke('backups:schedules'),
+    saveSchedule: (input: BackupScheduleInput) => ipcRenderer.invoke('backups:saveSchedule', input),
+    removeSchedule: (id: string) => ipcRenderer.invoke('backups:removeSchedule', id),
+    runScheduleNow: (id: string) => ipcRenderer.invoke('backups:runScheduleNow', id)
   },
   services: {
     list: () => ipcRenderer.invoke('services:list'),
@@ -66,6 +78,7 @@ const api: NxApi = {
     action: (id: string, action: 'start' | 'stop' | 'restart') => ipcRenderer.invoke('services:action', id, action),
     logs: (id: string) => ipcRenderer.invoke('services:logs', id),
     uninstall: (id: string) => ipcRenderer.invoke('services:uninstall', id),
+    update: (id: string) => ipcRenderer.invoke('services:update', id),
     checkUpdates: () => ipcRenderer.invoke('services:checkUpdates')
   },
   events: {

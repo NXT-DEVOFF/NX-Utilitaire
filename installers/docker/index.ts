@@ -32,7 +32,7 @@ export const dockerInstaller: InstallerModule = {
   generatePlan(_ctx: InstallerContext): PlanResult {
     return {
       steps: [dockerInstallStep()],
-      meta: { units: ['docker'], supportsUpdate: false, uninstallable: false }
+      meta: { units: ['docker'], uninstallable: false }
     }
   },
 
@@ -102,7 +102,7 @@ docker compose version
           verify: 'docker compose version'
         }
       ],
-      meta: { units: ['docker'], supportsUpdate: false, uninstallable: false }
+      meta: { units: ['docker'], uninstallable: false }
     }
   },
 

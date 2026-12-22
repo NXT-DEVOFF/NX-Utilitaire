@@ -6,7 +6,8 @@ import path from 'path'
 import { CATALOG, SOFTWARE_BY_ID } from '../src/shared/catalog'
 import { listInstallers, getInstaller } from '../src/main/deployment/registry'
 import { normalizeParams } from '../src/main/deployment/engine'
-import { accessHostPorts, collectHost, domainProxySteps, domainProxyUninstallSteps, evaluateHost, httpCodeSnippet } from '../src/main/deployment/installerKit'
+import { accessHostPorts, certbotStep, collectHost, composeUpdateSteps, domainProxySteps, domainProxyUninstallSteps, evaluateHost, httpCodeSnippet, isVersionAtLeast } from '../src/main/deployment/installerKit'
+import type { HostFacts, HostRequirements } from '../src/main/deployment/installerKit'
 import { validateParams, secretFieldKeys } from '../src/shared/validators'
 import { ACCESS_HIDDEN_IN_IP_MODE, accessMode, accessModeField, accessUnits, accessUrl, domainAccessCheck, domainProbeArgs, domainProbeCapture, isFieldVisible, resolveAccess, urlHost } from '../src/shared/access'
 import { parseMetrics, parseOsRelease, parsePorts } from '../src/main/ssh/vpsService'
@@ -200,6 +201,13 @@ describe('Plans d’installation', () => {
     expect(script).toContain('certbot --nginx')
     expect(script).toContain("https://getcomposer.org/installer")
     expect(script).not.toContain('featherpanel')
+    // Debian (et Ubuntu sans PHP 8.3) : dépôt Sury, PHP 8.3 explicite et cron installé.
+    expect(script).toContain('https://packages.sury.org/php/')
+    expect(script).toContain('systemctl enable --now php8.3-fpm cron')
+    expect(script).toContain('runuser -u www-data -- php8.3 artisan')
+    expect(script).toContain('ExecStart=/usr/bin/php8.3 /var/www/pterodactyl/artisan')
+    expect(script).not.toContain('sudo -u www-data')
+    expect(script).not.toContain('ppa:ondrej/php')
   })
 
   it('Pterodactyl : sans SSL, aucune étape certbot', async () => {
@@ -381,11 +389,16 @@ describe('Plans d’installation', () => {
     expect(() => installer.generatePlan(dummyCtx({ ...params, admin_password: 'bad$pass123' }, 'latest'))).toThrow()
   })
 
-  it('MySQL : paquet Ubuntu officiel, service mysql, base créée via variables NX_*', async () => {
+  it('MySQL : paquet Ubuntu ou dépôt Oracle sur Debian, service mysql, base créée via variables NX_*', async () => {
     const installer = getInstaller('mysql')
     const plan = await installer.generatePlan(dummyCtx(sampleParams('mysql'), 'distro'))
     const script = plan.steps.map((s) => s.script).join('\n')
+    // Ubuntu : paquet de la distribution. Debian et dérivés : dépôt APT officiel Oracle MySQL 8.4 LTS.
     expect(script).toContain('apt-get install -y mysql-server mysql-client')
+    expect(script).toContain('https://repo.mysql.com/apt/debian/')
+    expect(script).toContain('mysql-8.4-lts')
+    expect(script).toContain('https://repo.mysql.com/RPM-GPG-KEY-mysql-2025')
+    expect(script).toContain('apt-get install -y mysql-community-server mysql-community-client')
     expect(script).toContain('systemctl enable --now mysql')
     expect(script).toContain('CREATE DATABASE IF NOT EXISTS $NX_DB_NAME')
     expect(script).not.toMatch(/mariadb/i)
@@ -439,6 +452,130 @@ describe('Plans d’installation', () => {
       }
     }
   })
+
+  it('les services systemd pris en charge exposent une désinstallation réelle (scripts bash valides sans suppression des bases)', async () => {
+    for (const id of ['apache', 'caddy', 'nginx', 'redis', 'adminer', 'phpmyadmin', 'wireguard', 'wings', 'pterodactyl']) {
+      const installer = getInstaller(id)
+      expect(typeof installer.uninstall, `${id} expose uninstall()`).toBe('function')
+      const steps = await installer.uninstall!(dummyCtx(sampleParams(id), SAMPLE_VERSION[id]))
+      expect(steps.length).toBeGreaterThan(0)
+      for (const step of steps) {
+        bashSyntaxCheck(step.script, `${id}:uninstall:${step.id}`)
+        expect(step.script).not.toMatch(/DROP DATABASE|purge -y (mariadb|mysql|postgresql)/i)
+      }
+      const plan = await installer.generatePlan(dummyCtx(sampleParams(id), SAMPLE_VERSION[id]))
+      expect(plan.meta.uninstallable, `${id} est désinstallable`).toBe(true)
+    }
+    for (const id of ['mariadb', 'mysql', 'postgresql', 'docker', 'docker-compose']) {
+      const installer = getInstaller(id)
+      expect(installer.uninstall, `${id} reste en désinstallation manuelle`).toBeUndefined()
+    }
+    // Les scripts natifs ciblent uniquement les fichiers et services dédiés.
+    const nginx = await getInstaller('nginx').uninstall!(dummyCtx(sampleParams('nginx'), 'distro'))
+    expect(nginx[0].script).toContain('/etc/nginx/sites-enabled/pterodactyl.conf')
+    expect(nginx[0].script).toContain('dpkg -l')
+    expect(nginx[0].script).not.toContain('rm -rf /etc/nginx')
+    const apache = await getInstaller('apache').uninstall!(dummyCtx(sampleParams('apache'), 'distro'))
+    expect(apache[0].script).toContain('/srv/nx-apache')
+    expect(apache[0].script).not.toContain('rm -rf /srv/nx-apache /etc/apache2')
+    const redis = await getInstaller('redis').uninstall!(dummyCtx(sampleParams('redis'), 'distro'))
+    expect(redis[0].script).toContain('redis-server')
+    expect(redis[0].script).not.toContain('/var/lib/redis')
+    const phpma = await getInstaller('phpmyadmin').uninstall!(dummyCtx(sampleParams('phpmyadmin'), SAMPLE_VERSION['phpmyadmin']))
+    expect(phpma[0].script).toContain('/etc/nginx/sites-available/nx-phpmyadmin.conf')
+    expect(phpma[0].script).not.toContain('apt-get remove')
+    // En mode domaine + SSL, le certificat Certbot du vhost est supprimé (et lui seul).
+    for (const id of ['adminer', 'phpmyadmin']) {
+      const ctx = dummyCtx({ ...sampleParams(id), access_mode: 'domain', domain: `${id}.example.test`, ssl: 'true' }, SAMPLE_VERSION[id])
+      const steps = await getInstaller(id).uninstall!(ctx)
+      const sslStep = steps.find((s) => s.id === 'uninstall-ssl')
+      expect(sslStep, `${id} supprime le certificat SSL`).toBeDefined()
+      expect(sslStep!.env).toEqual({ NX_DOMAIN: `${id}.example.test` })
+      expect(sslStep!.script).toContain('certbot delete --cert-name "$NX_DOMAIN" --non-interactive')
+      bashSyntaxCheck(sslStep!.script, `${id}:uninstall-ssl`)
+      const ipSteps = await getInstaller(id).uninstall!(dummyCtx({ ...sampleParams(id), access_mode: 'ip' }, SAMPLE_VERSION[id]))
+      expect(ipSteps.some((s) => s.id === 'uninstall-ssl'), `${id} ne touche pas aux certificats en mode IP`).toBe(false)
+    }
+    const wireguard = await getInstaller('wireguard').uninstall!(dummyCtx(sampleParams('wireguard'), 'distro'))
+    expect(wireguard[0].script).toContain('/etc/wireguard/wg0.conf')
+    expect(wireguard[0].script).toContain('wg-quick down wg0')
+    const wings = await getInstaller('wings').uninstall!(dummyCtx(sampleParams('wings'), SAMPLE_VERSION['wings']))
+    expect(wings[0].script).toContain('/etc/systemd/system/wings.service')
+    expect(wings[0].script).not.toContain('/var/lib/pterodactyl')
+    // Pterodactyl : retire le panel et ses fichiers propres, sans toucher à la base ni aux services partagés.
+    const pteroBase = { ...sampleParams('pterodactyl'), access_mode: 'domain', domain: 'panel.example.com', ssl_email: 'admin@example.com' }
+    const pteroHttp = await getInstaller('pterodactyl').uninstall!(dummyCtx({ ...pteroBase, ssl: 'false' }, 'v1.15.3'))
+    expect(pteroHttp.map((s) => s.id)).toEqual(['uninstall'])
+    expect(pteroHttp[0].script).toContain('/etc/systemd/system/pteroq.service')
+    expect(pteroHttp[0].script).toContain('/etc/cron.d/pterodactyl')
+    expect(pteroHttp[0].script).toContain('/etc/nginx/sites-available/pterodactyl.conf')
+    expect(pteroHttp[0].script).toContain('/etc/nginx/sites-enabled/pterodactyl.conf')
+    expect(pteroHttp[0].script).toContain('/var/www/pterodactyl')
+    expect(pteroHttp[0].script).not.toMatch(/DROP DATABASE|DROP USER|apt-get (remove|purge)|dnf remove/i)
+    bashSyntaxCheck(pteroHttp[0].script, 'pterodactyl:uninstall')
+    const pteroHttps = await getInstaller('pterodactyl').uninstall!(dummyCtx({ ...pteroBase, ssl: 'true' }, 'v1.15.3'))
+    expect(pteroHttps.map((s) => s.id)).toEqual(['uninstall', 'uninstall-ssl'])
+    expect(pteroHttps[1].env).toEqual({ NX_DOMAIN: 'panel.example.com' })
+    const pteroIp = await getInstaller('pterodactyl').uninstall!(dummyCtx({ ...pteroBase, access_mode: 'ip', domain: '', ssl: 'false' }, 'v1.15.3'))
+    expect(pteroIp.map((s) => s.id)).toEqual(['uninstall'])
+  }, 60000)
+
+  it('les services à mise à jour exposent des étapes réelles et les piles Docker tirent leurs images', async () => {
+    const targets: Record<string, string> = { adminer: '6.3.3', phpmyadmin: '5.2.3', wings: 'v1.13.6' }
+    for (const [id, version] of Object.entries(targets)) {
+      const installer = getInstaller(id)
+      expect(typeof installer.update, `${id} expose update()`).toBe('function')
+      const steps = await installer.update!(dummyCtx(sampleParams(id), version))
+      expect(steps.length).toBeGreaterThan(0)
+      expect(steps[0].env?.NX_VERSION, `${id} transmet NX_VERSION`).toBe(version)
+      for (const step of steps) {
+        bashSyntaxCheck(step.script, `${id}:update:${step.id}`)
+        if (step.verify) bashSyntaxCheck(step.verify, `${id}:update:${step.id}:verify`)
+        expect(step.script).not.toMatch(/wings configure|htpasswd|DROP DATABASE/i)
+      }
+    }
+    const adminer = await getInstaller('adminer').update!(dummyCtx(sampleParams('adminer'), '6.3.3'))
+    expect(adminer[0].script).toContain('adminer-${NX_VERSION}.php')
+    expect(adminer[0].script).toContain('install -m 644')
+    expect(adminer[0].script).not.toContain('htpasswd')
+    const pma = await getInstaller('phpmyadmin').update!(dummyCtx(sampleParams('phpmyadmin'), '5.2.3'))
+    expect(pma[0].script).toContain('phpMyAdmin-${NX_VERSION}-all-languages.tar.gz')
+    expect(pma[0].script).toContain('cp -p /usr/share/phpmyadmin/config.inc.php')
+    expect(pma[0].script).toContain('/usr/share/phpmyadmin.old')
+    const wings = await getInstaller('wings').update!(dummyCtx(sampleParams('wings'), 'v1.13.6'))
+    expect(wings[0].script).toContain('wings_linux_${WARCH}')
+    expect(wings[0].script).toContain('systemctl restart wings.service')
+    expect(wings[0].script).not.toContain('wings configure')
+    // Les 12 piles Docker Compose éligibles utilisent la mise à jour générique (pull + recréation, volumes conservés).
+    const composeIds = ['beszel', 'cloudflare-tunnel', 'gitea', 'grafana', 'netdata', 'nginx-proxy-manager', 'portainer', 'prometheus', 'traefik', 'uptime-kuma', 'vaultwarden', 'watchtower']
+    for (const id of composeIds) {
+      const plan = await getInstaller(id).generatePlan(dummyCtx(sampleParams(id), SAMPLE_VERSION[id]))
+      expect(plan.meta.composeDir, `${id} utilise Docker Compose`).toBeTruthy()
+      expect(getInstaller(id).update, `${id} passe par la mise à jour générique Compose`).toBeUndefined()
+    }
+    // Piles exclues par serviceManager : version épinglée, fichier Compose téléchargé ou saut majeur risqué.
+    for (const id of ['featherpanel', 'gitlab', 'nextcloud', 'silo']) {
+      const plan = await getInstaller(id).generatePlan(dummyCtx(sampleParams(id), SAMPLE_VERSION[id]))
+      expect(plan.meta.composeDir, `${id} utilise Docker Compose`).toBeTruthy()
+      expect(getInstaller(id).update, `${id} n’a pas de mise à jour générique`).toBeUndefined()
+    }
+    for (const id of ['mariadb', 'mysql', 'postgresql', 'pterodactyl', 'docker', 'docker-compose', 'nginx', 'apache', 'redis', 'caddy', 'wireguard']) {
+      expect(getInstaller(id).update, `${id} reste en mise à jour manuelle`).toBeUndefined()
+    }
+    const composeSteps = composeUpdateSteps('/opt/grafana')
+    expect(composeSteps.map((s) => s.id)).toEqual(['update-pull', 'update-recreate'])
+    expect(composeSteps[0].script).toContain("docker compose --project-directory '/opt/grafana' -f '/opt/grafana/docker-compose.yml' pull")
+    expect(composeSteps[1].script).toContain('up -d --remove-orphans')
+    expect(composeSteps[1].verify).toContain('config --services')
+    expect(composeSteps[1].verify).toContain('Tous les services de la pile sont actifs')
+    const composeText = composeSteps.map((s) => `${s.script}\n${s.verify ?? ''}`).join('\n')
+    expect(composeText).not.toContain('down -v')
+    expect(composeText).not.toContain('rm -rf')
+    for (const step of composeSteps) {
+      bashSyntaxCheck(step.script, `compose:update:${step.id}`)
+      if (step.verify) bashSyntaxCheck(step.verify, `compose:update:${step.id}:verify`)
+    }
+  }, 60000)
 
   it('chaque variable NX_* utilisée par une étape est fournie par un paramètre, NX_VERSION ou step.env', async () => {
     // Les scripts distants tournent avec `set -u` : une variable NX_* non fournie fait échouer le déploiement.
@@ -788,7 +925,7 @@ describe('Nouveaux services (installateurs réels)', () => {
     expect(notReady.ok).toBe(false)
   })
 
-  it('Vaultwarden : écoute locale uniquement, DOMAIN officiel et validation de l’URL publique', async () => {
+  it('Vaultwarden : accès local ou par sous-domaine (Nginx, HTTPS facultatif), DOMAIN officiel et vérifications', async () => {
     const installer = getInstaller('vaultwarden')
     const params = sampleParams('vaultwarden')
     const plan = await installer.generatePlan(dummyCtx(params, 'latest'))
@@ -806,15 +943,83 @@ describe('Nouveaux services (installateurs réels)', () => {
     expect(() => installer.generatePlan(dummyCtx({ ...params, public_url: 'ftp://mauvais' }, 'latest'))).toThrow(/URL invalide/)
     const res = await installer.verifyInstallation!({
       ...dummyCtx(params, 'latest'),
-      exec: async () => ({ code: 0, stdout: 'RUNNING=1\nALIVE=200\nWEB=200\nBIND=1\nVERSION=1.37.5\n', stderr: '' })
+      exec: async () => ({ code: 0, stdout: 'RUNNING=1\nALIVE=200\nLOCAL_WEB=200\nBIND=1\nVERSION=1.37.5\n', stderr: '' })
     })
     expect(res.ok).toBe(true)
     expect(res.version).toBe('1.37.5')
     const exposed = await installer.verifyInstallation!({
       ...dummyCtx(params, 'latest'),
-      exec: async () => ({ code: 0, stdout: 'RUNNING=1\nALIVE=200\nWEB=200\nBIND=0\nVERSION=1.37.5\n', stderr: '' })
+      exec: async () => ({ code: 0, stdout: 'RUNNING=1\nALIVE=200\nLOCAL_WEB=200\nBIND=0\nVERSION=1.37.5\n', stderr: '' })
     })
     expect(exposed.ok).toBe(false)
+    // Mode sous-domaine : Nginx relaie vers 127.0.0.1:port, DOMAIN utilise l’URL du domaine et Let’s Encrypt est facultatif.
+    const domainParams = { ...params, access_mode: 'domain', domain: 'vault.example.com', ssl: 'true', ssl_email: 'admin@example.com', public_url: '' }
+    const secured = await installer.generatePlan(dummyCtx(domainParams, 'latest'))
+    expect(secured.steps.map((s) => s.id)).toEqual(['docker', 'deploy', 'verify', 'proxy', 'ssl', 'web'])
+    expect(secured.steps.find((s) => s.id === 'deploy')!.env?.NX_DOMAIN_URL).toBe('https://vault.example.com')
+    const proxy = secured.steps.find((s) => s.id === 'proxy')!
+    expect(proxy.script).toContain('proxy_pass http://127.0.0.1:$NX_PORT;')
+    expect(proxy.script).toContain('client_max_body_size 1024m;')
+    expect(secured.meta.units).toContain('nginx')
+    expect(secured.meta.result?.url).toBe('https://vault.example.com')
+    expect(secured.meta.result?.adminUrl).toBe('https://vault.example.com/admin')
+    expect(secured.meta.result?.notes?.join(' ')).toContain('HTTPS Let’s Encrypt')
+    const plain = await installer.generatePlan(dummyCtx({ ...domainParams, ssl: 'false', ssl_email: '' }, 'latest'))
+    expect(plain.steps.map((s) => s.id)).toEqual(['docker', 'deploy', 'verify', 'proxy', 'web'])
+    expect(plain.steps.find((s) => s.id === 'deploy')!.env?.NX_DOMAIN_URL).toBe('http://vault.example.com')
+    expect(plain.meta.result?.url).toBe('http://vault.example.com')
+    expect(plain.meta.result?.notes?.join(' ')).toContain('en HTTP')
+    expect(() => installer.generatePlan(dummyCtx({ ...domainParams, domain: '' }, 'latest'))).toThrow(/domaine est requis/i)
+    expect(plain.meta.result?.notes).toEqual(installer.getResultSummary(dummyCtx({ ...domainParams, ssl: 'false', ssl_email: '' }, 'latest')).notes)
+    expect(plain.meta.result?.notes?.join(' ')).toContain('nécessite HTTPS')
+    const localPublic = installer.getResultSummary(dummyCtx(params, 'latest'))
+    expect(localPublic.url).toBe('https://vault.example.com')
+    expect(localPublic.notes?.join(' ')).toContain('URL publique configurée : https://vault.example.com')
+    // Anciens paramètres enregistrés sans access_mode : l’accès local et public_url restent inchangés.
+    const legacy = normalizeParams(installer, { port: '8000', public_url: 'https://vault.example.com', signups_allowed: 'true' })
+    expect(legacy.access_mode).toBe('ip')
+    expect(legacy.public_url).toBe('https://vault.example.com')
+    const legacyPlan = await installer.generatePlan(dummyCtx(legacy, 'latest'))
+    expect(legacyPlan.steps.find((s) => s.id === 'deploy')!.env?.NX_DOMAIN_URL).toBe('https://vault.example.com')
+    expect(legacyPlan.meta.result?.url).toBe('https://vault.example.com')
+    expect(legacyPlan.steps.some((s) => s.id === 'proxy')).toBe(false)
+    const legacyNoUrl = normalizeParams(installer, { port: '8000' })
+    expect(legacyNoUrl.access_mode).toBe('ip')
+    expect((await installer.generatePlan(dummyCtx(legacyNoUrl, 'latest'))).meta.result?.url).toBeUndefined()
+    // Préflight : le port 80 occupé par Nginx est réutilisable en mode sous-domaine, pas en accès local.
+    const busy80 = ['@@OSID@@', 'debian|12|Debian GNU/Linux 12', '@@ARCH@@', 'x86_64', '@@MEM@@', '8388608', '@@DISK@@', '52428800', '@@INIT@@', 'systemd', '@@PORTS@@', '80 ', '@@LISTENERS@@', '0.0.0.0:80|users:(("nginx",pid=101,fd=6))', '@@END@@'].join('\n')
+    const preflight = (p: Record<string, string>) => preflightWithHost('vaultwarden', 'latest', p, busy80)
+    const ipPre = await preflight(params)
+    expect(ipPre.checks.find((c) => c.label === 'Port 80')).toBeUndefined()
+    expect(ipPre.checks.find((c) => c.label === 'Port 8000')?.status).toBe('ok')
+    const domPre = await preflight({ ...domainParams, ssl: 'false', ssl_email: '' })
+    expect(domPre.checks.find((c) => c.label === 'Port 80')?.status).toBe('ok')
+    const domSslPre = await preflight(domainParams)
+    expect(domSslPre.checks.find((c) => c.label === 'Port 80')?.status).toBe('ok')
+    expect(domSslPre.checks.find((c) => c.label === 'Port 443')?.status).toBe('ok')
+    const noDomainPre = await preflight({ ...domainParams, domain: '' })
+    expect(noDomainPre.checks.find((c) => c.label === 'Domaine')?.status).toBe('error')
+    const noMailPre = await preflight({ ...domainParams, ssl_email: '' })
+    expect(noMailPre.checks.find((c) => c.label === 'E-mail Let’s Encrypt')?.status).toBe('error')
+    const badUrlPre = await preflight({ ...params, public_url: 'ftp://mauvais' })
+    expect(badUrlPre.checks.find((c) => c.label === 'URL publique')?.status).toBe('error')
+    const domainCheck = await installer.verifyInstallation!({
+      ...dummyCtx(domainParams, 'latest'),
+      exec: async () => ({ code: 0, stdout: 'RUNNING=1\nALIVE=200\nLOCAL_WEB=200\nBIND=1\nVERSION=1.37.5\nWEB=200\n', stderr: '' })
+    })
+    expect(domainCheck.ok).toBe(true)
+    expect(domainCheck.checks.some((c) => c.label.includes('Accès par le domaine') && c.status === 'ok')).toBe(true)
+    const domainBroken = await installer.verifyInstallation!({
+      ...dummyCtx(domainParams, 'latest'),
+      exec: async () => ({ code: 0, stdout: 'RUNNING=1\nALIVE=200\nLOCAL_WEB=200\nBIND=1\nVERSION=1.37.5\nWEB=502\n', stderr: '' })
+    })
+    expect(domainBroken.ok).toBe(false)
+    const uninstallSteps = await installer.uninstall!(dummyCtx(domainParams, 'latest'))
+    expect(uninstallSteps.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx', 'uninstall-ssl'])
+    expect(uninstallSteps[1].script).toContain('/etc/nginx/sites-available/nx-vaultwarden.conf')
+    expect(uninstallSteps[2].env).toEqual({ NX_DOMAIN: 'vault.example.com' })
+    const localUninstall = await installer.uninstall!(dummyCtx(params, 'latest'))
+    expect(localUninstall.map((s) => s.id)).toEqual(['uninstall'])
   })
 
   it('WireGuard : clé publique validée, clé privée générée par wg genkey, NAT vers l’interface détectée', async () => {
@@ -829,7 +1034,7 @@ describe('Nouveaux services (installateurs réels)', () => {
     expect(script).toContain('systemctl enable wg-quick@wg0')
     expect(script).toContain('chmod 600 /etc/wireguard/wg0.conf')
     expect(plan.meta.units).toEqual(['wg-quick@wg0'])
-    expect(plan.meta.uninstallable).toBe(false)
+    expect(plan.meta.uninstallable).toBe(true)
     expect(() => installer.generatePlan(dummyCtx({ ...params, client_public_key: 'pas-une-cle' }, 'distro'))).toThrow(/Clé publique/)
     expect(() => installer.generatePlan(dummyCtx({ ...params, address: '10.8.0.1' }, 'distro'))).toThrow(/CIDR/)
     expect(() => installer.generatePlan(dummyCtx({ ...params, egress_interface: 'eth0; rm -rf /' }, 'distro'))).toThrow(/interface/)
@@ -1038,7 +1243,7 @@ describe('Choix du mode d’accès (adresse IP ou sous-domaine)', () => {
         }
       }
     }
-  })
+  }, 60000)
 
   it('en mode IP : aucun domaine requis, URL par adresse IP et aucun proxy Nginx', async () => {
     for (const id of webInstallers) {
@@ -1174,6 +1379,7 @@ describe('Choix du mode d’accès (adresse IP ou sous-domaine)', () => {
     const installer = getInstaller('pterodactyl')
     const params = { ...sampleParams('pterodactyl'), access_mode: 'ip', domain: '', ssl: 'false', ssl_email: '' }
     const plan = await installer.generatePlan(dummyCtx(params, 'v1.15.3'))
+    expect(plan.meta.uninstallable).toBe(true)
     expect(plan.steps.some((s) => s.id === 'ssl')).toBe(false)
     const nginxStep = plan.steps.find((s) => s.id === 'nginx_config')!
     expect(nginxStep.env?.NX_SERVER_NAME).toBe('_')
@@ -1295,6 +1501,10 @@ describe('Choix du mode d’accès (adresse IP ou sous-domaine)', () => {
     const onlyIp = { key: 'port', label: 'Port', type: 'number' as const, accessOnly: 'ip' as const }
     expect(isFieldVisible(onlyIp, 'ip')).toBe(true)
     expect(isFieldVisible(onlyIp, 'domain')).toBe(false)
+    // Vaultwarden : l’URL publique ne concerne que l’accès local (reverse proxy externe).
+    const externalUrl = { key: 'public_url', label: 'URL publique', type: 'url' as const, accessOnly: 'ip' as const }
+    expect(isFieldVisible(externalUrl, 'ip')).toBe(true)
+    expect(isFieldVisible(externalUrl, 'domain')).toBe(false)
     expect(urlHost('203.0.113.10')).toBe('203.0.113.10')
     expect(urlHost('2001:db8::1')).toBe('[2001:db8::1]')
   })
@@ -1348,5 +1558,252 @@ describe('Analyse des sorties VPS', () => {
     expect(custom).toContain('while [ "$_try" -le 5 ]')
     expect(custom).toContain('sleep 1')
     bashSyntaxCheck(custom, 'httpCodeSnippet personnalisé')
+  })
+})
+
+function hostFacts(overrides: Partial<HostFacts> = {}): HostFacts {
+  return {
+    osId: 'debian',
+    versionId: '12',
+    prettyName: 'Debian GNU/Linux 12 (bookworm)',
+    idLike: [],
+    versionCodename: 'bookworm',
+    ubuntuCodename: '',
+    debianCodename: '',
+    arch: 'x86_64',
+    memTotalMb: 8192,
+    diskFreeMb: 50000,
+    init: 'systemd',
+    listeningPorts: [],
+    listeners: [],
+    ...overrides
+  }
+}
+
+function distroCheck(facts: HostFacts, req: HostRequirements) {
+  const check = evaluateHost(facts, req).find((c) => c.label === 'Distribution Linux')
+  if (!check) throw new Error('Contrôle Distribution Linux absent')
+  return check
+}
+
+/** Sortie simulée de HOST_FACTS_SCRIPT (7 champs dans @@OSID@@ : ID|VERSION_ID|PRETTY_NAME|ID_LIKE|VERSION_CODENAME|UBUNTU_CODENAME|DEBIAN_CODENAME). */
+function hostFactsOutput(f: Pick<HostFacts, 'osId' | 'versionId' | 'prettyName'> & Partial<HostFacts>, ports = ''): string {
+  const osLine = [
+    f.osId,
+    f.versionId,
+    f.prettyName,
+    (f.idLike ?? []).join(' '),
+    f.versionCodename ?? '',
+    f.ubuntuCodename ?? '',
+    f.debianCodename ?? ''
+  ].join('|')
+  return [
+    '@@OSID@@',
+    osLine,
+    '@@ARCH@@',
+    f.arch ?? 'x86_64',
+    '@@MEM@@',
+    String((f.memTotalMb ?? 8192) * 1024),
+    '@@DISK@@',
+    String((f.diskFreeMb ?? 50000) * 1024),
+    '@@INIT@@',
+    f.init ?? 'systemd',
+    '@@PORTS@@',
+    ports,
+    '@@LISTENERS@@',
+    '',
+    '@@END@@'
+  ].join('\n')
+}
+
+async function preflightWithHost(installerId: string, version: string, params: Record<string, string>, facts: string) {
+  const installer = getInstaller(installerId)
+  const ctx: InstallerContext = { ...dummyCtx(params, version), exec: async () => ({ code: 0, stdout: facts, stderr: '' }) }
+  return installer.validateRequirements(ctx)
+}
+
+describe('Compatibilité des distributions Linux', () => {
+  it('reconnaît Debian, ses versions et les dérivés Ubuntu/Debian (Linux Mint, Pop!_OS, LMDE)', () => {
+    const req: HostRequirements = { distros: ['ubuntu', 'debian'] }
+    expect(distroCheck(hostFacts({ osId: 'ubuntu', versionId: '24.04', versionCodename: 'noble', prettyName: 'Ubuntu 24.04.1 LTS' }), req).status).toBe('ok')
+    expect(distroCheck(hostFacts({ osId: 'debian', versionId: '13', versionCodename: 'trixie', prettyName: 'Debian GNU/Linux 13 (trixie)' }), req).status).toBe('ok')
+    const mint = distroCheck(
+      hostFacts({ osId: 'linuxmint', versionId: '22', versionCodename: 'wilma', ubuntuCodename: 'noble', idLike: ['ubuntu', 'debian'], prettyName: 'Linux Mint 22' }),
+      req
+    )
+    expect(mint.status).toBe('ok')
+    expect(mint.detail).toContain('dérivé Ubuntu 24.04')
+    const pop = distroCheck(
+      hostFacts({ osId: 'pop', versionId: '22.04', versionCodename: 'jammy', ubuntuCodename: 'jammy', idLike: ['ubuntu', 'debian'], prettyName: 'Pop!_OS 22.04 LTS' }),
+      req
+    )
+    expect(pop.status).toBe('ok')
+    // Vraie LMDE : ID=linuxmint, ID_LIKE=debian, DEBIAN_CODENAME=bookworm (comme Linux Mint a ID=linuxmint, ID_LIKE="ubuntu debian").
+    const lmde = distroCheck(
+      hostFacts({ osId: 'linuxmint', versionId: '6', versionCodename: 'faye', debianCodename: 'bookworm', idLike: ['debian'], prettyName: 'LMDE 6 (faye)' }),
+      req
+    )
+    expect(lmde.status).toBe('ok')
+    expect(lmde.detail).toContain('dérivé Debian 12')
+    const lmde7 = distroCheck(
+      hostFacts({ osId: 'linuxmint', versionId: '7', versionCodename: 'gigi', debianCodename: 'trixie', idLike: ['debian'], prettyName: 'LMDE 7 (gigi)' }),
+      req
+    )
+    expect(lmde7.status).toBe('ok')
+    expect(lmde7.detail).toContain('dérivé Debian 13')
+    const lmdeSansCodename = distroCheck(hostFacts({ osId: 'linuxmint', versionId: '6', versionCodename: 'faye', idLike: ['debian'], prettyName: 'LMDE 6 (faye)' }), req)
+    expect(lmdeSansCodename.status).toBe('ok')
+    expect(lmdeSansCodename.detail).toContain('dérivé Debian 12')
+    const elementary = distroCheck(
+      hostFacts({ osId: 'elementary', versionId: '7.1', versionCodename: 'horus', ubuntuCodename: 'jammy', idLike: ['ubuntu', 'debian'], prettyName: 'elementary OS 7.1' }),
+      req
+    )
+    expect(elementary.status).toBe('ok')
+    expect(elementary.detail).toContain('dérivé Ubuntu 22.04')
+    const zorin = distroCheck(
+      hostFacts({ osId: 'zorin', versionId: '17', versionCodename: 'jammy', ubuntuCodename: 'jammy', idLike: ['ubuntu'], prettyName: 'Zorin OS 17' }),
+      req
+    )
+    expect(zorin.status).toBe('ok')
+    const neon = distroCheck(
+      hostFacts({ osId: 'neon', versionId: '24.04', versionCodename: 'noble', ubuntuCodename: 'noble', idLike: ['ubuntu', 'debian'], prettyName: 'KDE neon 6.0' }),
+      req
+    )
+    expect(neon.status).toBe('ok')
+  })
+
+  it('refuse les distributions sans APT ni DNF et cite les distributions acceptées', () => {
+    const req: HostRequirements = { distros: ['ubuntu', 'debian'] }
+    for (const [osId, prettyName, idLike] of [
+      ['kali', 'Kali GNU/Linux Rolling', ['debian']],
+      ['arch', 'Arch Linux', []],
+      ['opensuse-leap', 'openSUSE Leap 15.6', ['suse']]
+    ] as const) {
+      const c = distroCheck(hostFacts({ osId, prettyName, versionId: 'rolling', idLike: [...idLike] }), req)
+      expect(c.status, osId).toBe('error')
+      expect(c.detail).toContain('n’est pas prise en charge par ce module')
+      expect(c.detail).toContain('Ubuntu, Debian (et dérivés : Linux Mint, Pop!_OS, elementary OS, Zorin OS, LMDE)')
+    }
+  })
+
+  it('accepte la famille RHEL étendue (RHEL, CentOS, Oracle Linux) pour les modules AlmaLinux/Rocky', () => {
+    const req: HostRequirements = { distros: ['ubuntu', 'debian', 'almalinux', 'rocky', 'fedora'] }
+    for (const [osId, prettyName, versionId] of [
+      ['rhel', 'Red Hat Enterprise Linux 9.4 (Plow)', '9.4'],
+      ['centos', 'CentOS Stream 9', '9'],
+      ['ol', 'Oracle Linux Server 9.4', '9.4']
+    ] as const) {
+      const c = distroCheck(hostFacts({ osId, prettyName, versionId, versionCodename: '' }), req)
+      expect(c.status, osId).toBe('ok')
+    }
+    const err = distroCheck(hostFacts({ osId: 'arch', prettyName: 'Arch Linux', versionId: '', versionCodename: '' }), req)
+    expect(err.status).toBe('error')
+    expect(err.detail).toContain('RHEL, CentOS, Oracle Linux')
+  })
+
+  it('minVersions accepte les versions futures et refuse les versions trop anciennes', () => {
+    const req: HostRequirements = { distros: ['ubuntu', 'debian'], minVersions: { ubuntu: '20.04', debian: '11' } }
+    expect(distroCheck(hostFacts({ osId: 'ubuntu', versionId: '26.04', versionCodename: 'resolute', prettyName: 'Ubuntu 26.04 LTS' }), req).status).toBe('ok')
+    expect(distroCheck(hostFacts({ osId: 'debian', versionId: '14', versionCodename: 'forky', prettyName: 'Debian GNU/Linux 14 (forky)' }), req).status).toBe('ok')
+    const old = distroCheck(hostFacts({ osId: 'ubuntu', versionId: '18.04', versionCodename: 'bionic', prettyName: 'Ubuntu 18.04.6 LTS' }), req)
+    expect(old.status).toBe('error')
+    expect(old.detail).toContain('Ubuntu 20.04 ou plus récent requis')
+    expect(isVersionAtLeast('22.04', '22.04')).toBe(true)
+    expect(isVersionAtLeast('22.10', '22.04')).toBe(true)
+    expect(isVersionAtLeast('20.04', '22.04')).toBe(false)
+  })
+
+  it('les modules APT (Apache, Caddy, phpMyAdmin, Adminer, WireGuard, FeatherPanel) acceptent Debian 13 et Ubuntu 26.04', async () => {
+    const debian13 = hostFactsOutput({ osId: 'debian', versionId: '13', prettyName: 'Debian GNU/Linux 13 (trixie)', versionCodename: 'trixie' })
+    const ubuntu2604 = hostFactsOutput({ osId: 'ubuntu', versionId: '26.04', prettyName: 'Ubuntu 26.04 LTS', versionCodename: 'resolute', ubuntuCodename: 'resolute' })
+    for (const id of ['apache', 'caddy', 'phpmyadmin', 'adminer', 'wireguard', 'featherpanel']) {
+      for (const facts of [debian13, ubuntu2604]) {
+        const pre = await preflightWithHost(id, SAMPLE_VERSION[id], sampleParams(id), facts)
+        const distro = pre.checks.find((c) => c.label === 'Distribution Linux')
+        expect(distro?.status, `${id}: ${distro?.detail}`).toBe('ok')
+      }
+    }
+  })
+
+  it('Pterodactyl : accepte Debian 12/13, Ubuntu 26.04 et Linux Mint 22 ; refuse Debian 11 en 2.x et Kali', async () => {
+    const params = { ...sampleParams('pterodactyl'), access_mode: 'domain', domain: 'panel.example.com', ssl: 'false' }
+    const debian12 = hostFactsOutput({ osId: 'debian', versionId: '12', prettyName: 'Debian GNU/Linux 12 (bookworm)', versionCodename: 'bookworm', debianCodename: 'bookworm' })
+    const debian11 = hostFactsOutput({ osId: 'debian', versionId: '11', prettyName: 'Debian GNU/Linux 11 (bullseye)', versionCodename: 'bullseye', debianCodename: 'bullseye' })
+    const ubuntu26 = hostFactsOutput({ osId: 'ubuntu', versionId: '26.04', prettyName: 'Ubuntu 26.04 LTS', versionCodename: 'resolute', ubuntuCodename: 'resolute' })
+    const mint22 = hostFactsOutput({ osId: 'linuxmint', versionId: '22', prettyName: 'Linux Mint 22', idLike: ['ubuntu', 'debian'], versionCodename: 'wilma', ubuntuCodename: 'noble' })
+    const lmde6 = hostFactsOutput({ osId: 'linuxmint', versionId: '6', prettyName: 'LMDE 6 (faye)', idLike: ['debian'], versionCodename: 'faye', debianCodename: 'bookworm' })
+    const kali = hostFactsOutput({ osId: 'kali', versionId: '2025.2', prettyName: 'Kali GNU/Linux Rolling', idLike: ['debian'], versionCodename: 'kali-rolling' })
+
+    const v2Debian12 = await preflightWithHost('pterodactyl', 'v2.0.0', params, debian12)
+    expect(v2Debian12.ok, JSON.stringify(v2Debian12.checks)).toBe(true)
+    expect(v2Debian12.checks.find((c) => c.label === 'Distribution Linux')?.status).toBe('ok')
+
+    const v1Debian11 = await preflightWithHost('pterodactyl', 'v1.15.3', params, debian11)
+    expect(v1Debian11.checks.find((c) => c.label === 'Distribution Linux')?.status).toBe('ok')
+
+    const v2Debian11 = await preflightWithHost('pterodactyl', 'v2.0.0', params, debian11)
+    const d11 = v2Debian11.checks.find((c) => c.label === 'Distribution Linux')
+    expect(d11?.status).toBe('error')
+    expect(d11?.detail).toContain('versions acceptées : 12, 13 pour Debian')
+
+    for (const version of ['v1.15.3', 'v2.0.0']) {
+      const u26 = await preflightWithHost('pterodactyl', version, params, ubuntu26)
+      expect(u26.checks.find((c) => c.label === 'Distribution Linux')?.status, version).toBe('ok')
+      const mint = await preflightWithHost('pterodactyl', version, params, mint22)
+      const mintCheck = mint.checks.find((c) => c.label === 'Distribution Linux')
+      expect(mintCheck?.status, `${version}: ${mintCheck?.detail}`).toBe('ok')
+      expect(mintCheck?.detail).toContain('dérivé Ubuntu 24.04')
+      const lmde = await preflightWithHost('pterodactyl', version, params, lmde6)
+      const lmdeCheck = lmde.checks.find((c) => c.label === 'Distribution Linux')
+      expect(lmdeCheck?.status, `${version}: ${lmdeCheck?.detail}`).toBe('ok')
+      expect(lmdeCheck?.detail).toContain('dérivé Debian 12')
+    }
+
+    const kaliPre = await preflightWithHost('pterodactyl', 'v2.0.0', params, kali)
+    const kaliCheck = kaliPre.checks.find((c) => c.label === 'Distribution Linux')
+    expect(kaliCheck?.status).toBe('error')
+    expect(kaliCheck?.detail).toContain('Distributions acceptées : Ubuntu, Debian')
+  })
+
+  it('Certbot sur dnf : EPEL adapté à la famille EL (RHEL, CentOS Stream, Oracle, Alma/Rocky), Fedora sans EPEL', () => {
+    const step = certbotStep('ssl', 'Certificat SSL')
+    expect(step.script).toContain('epel-next-release')
+    expect(step.script).toContain('oracle-epel-release-el')
+    expect(step.script).toContain('epel-release-latest-')
+    expect(step.script).toContain('codeready-builder-for-rhel-')
+    expect(step.script).toContain('ol${EL_VER}_developer_EPEL')
+    expect(step.script).toContain('dnf install -y certbot python3-certbot-nginx')
+    bashSyntaxCheck(step.script, 'certbotStep')
+  })
+
+  it('MySQL : accepte Debian 12 et Debian 13, refuse Kali et Ubuntu 20.04', async () => {
+    const cases = [
+      [hostFactsOutput({ osId: 'debian', versionId: '12', prettyName: 'Debian GNU/Linux 12 (bookworm)', versionCodename: 'bookworm' }), 'ok'],
+      [hostFactsOutput({ osId: 'debian', versionId: '13', prettyName: 'Debian GNU/Linux 13 (trixie)', versionCodename: 'trixie' }), 'ok'],
+      [hostFactsOutput({ osId: 'linuxmint', versionId: '6', prettyName: 'LMDE 6 (faye)', idLike: ['debian'], versionCodename: 'faye', debianCodename: 'bookworm' }), 'ok'],
+      [hostFactsOutput({ osId: 'kali', versionId: '2025.2', prettyName: 'Kali GNU/Linux Rolling', idLike: ['debian'] }), 'error'],
+      [hostFactsOutput({ osId: 'ubuntu', versionId: '20.04', prettyName: 'Ubuntu 20.04.6 LTS', versionCodename: 'focal' }), 'error']
+    ] as const
+    for (const [facts, expected] of cases) {
+      const pre = await preflightWithHost('mysql', 'distro', {}, facts)
+      expect(pre.checks.find((c) => c.label === 'Distribution Linux')?.status).toBe(expected)
+    }
+    const ok = await preflightWithHost('mysql', 'distro', {}, cases[0][0])
+    expect(ok.ok, JSON.stringify(ok.checks)).toBe(true)
+  })
+
+  it('collectHost lit ID_LIKE et les noms de code (dérivés Ubuntu/Debian)', async () => {
+    const out = hostFactsOutput({ osId: 'linuxmint', versionId: '22', prettyName: 'Linux Mint 22', idLike: ['ubuntu', 'debian'], versionCodename: 'wilma', ubuntuCodename: 'noble' })
+    const facts = await collectHost({ ...dummyCtx({}, 'v1.15.3'), exec: async () => ({ code: 0, stdout: out, stderr: '' }) })
+    expect(facts.osId).toBe('linuxmint')
+    expect(facts.idLike).toEqual(['ubuntu', 'debian'])
+    expect(facts.versionCodename).toBe('wilma')
+    expect(facts.ubuntuCodename).toBe('noble')
+    const legacy = await collectHost({
+      ...dummyCtx({}, 'v1.15.3'),
+      exec: async () => ({ code: 0, stdout: '@@OSID@@\nubuntu|24.04|Ubuntu 24.04\n@@END@@', stderr: '' })
+    })
+    expect(legacy.idLike).toEqual([])
+    expect(legacy.osId).toBe('ubuntu')
   })
 })

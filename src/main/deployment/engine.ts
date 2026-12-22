@@ -651,12 +651,13 @@ async function runInstallation(id: string): Promise<void> {
     }
   }
 
-  // Échec réel d’une pile Docker Compose : supprime la pile partielle (conteneurs, volumes, fichiers)
-  // avec les étapes de désinstallation du module, pour ne rien laisser derrière un jeton refusé ou un délai dépassé.
-  const rollbackFailedStack = async (): Promise<void> => {
+  // Échec réel d’une installation : retire le service partiel (pile Docker Compose ou service natif
+  // pris en charge) avec les étapes de désinstallation du module, pour ne rien laisser derrière un échec.
+  const rollbackFailedInstall = async (): Promise<void> => {
     const activeSession = session
-    if (simulation || !activeSession || !planMeta?.composeDir || !planMeta.uninstallable || !installer.uninstall) return
-    addLog(id, 'info', 'Nettoyage automatique de la pile Docker après échec (conteneurs, volumes et fichiers)…', 'rollback', 'Nettoyage automatique')
+    if (simulation || !activeSession || !planMeta?.uninstallable || !installer.uninstall) return
+    const kindLabel = planMeta.composeDir ? 'pile Docker' : 'service'
+    addLog(id, 'info', `Nettoyage automatique du ${kindLabel} après échec…`, 'rollback', 'Nettoyage automatique')
     try {
       const ctx = buildInstallerCtx(vps, params, row.version, noopExec)
       const steps = await installer.uninstall(ctx)
@@ -668,7 +669,7 @@ async function runInstallation(id: string): Promise<void> {
         }
         addLog(id, 'success', `${step.title} : terminé`, step.id, step.title)
       }
-      addLog(id, 'warn', 'Pile Docker échouée supprimée automatiquement. Corrigez la cause puis relancez l’installation.', '', '')
+      addLog(id, 'warn', `${planMeta.composeDir ? 'Pile Docker' : 'Service'} échoué supprimé automatiquement. Corrigez la cause puis relancez l’installation.`, '', '')
     } catch (e) {
       const m = redactor.redact(e instanceof Error ? e.message : String(e))
       addLog(id, 'warn', `Nettoyage automatique incomplet : ${m}`, '', '')
@@ -773,7 +774,7 @@ async function runInstallation(id: string): Promise<void> {
       emitInstallation(id)
     } else {
       addLog(id, 'error', `Échec de l’installation : ${message}`, '', '')
-      await rollbackFailedStack()
+      await rollbackFailedInstall()
       finish('failed', message)
       addActivity('installation', 'error', `Échec de l’installation de ${row.software_name} sur « ${vps.name} »`, vps.id, vps.name)
       audit('deployment.failed', `${row.software_name} sur ${vps.name} : ${message.slice(0, 200)}`)
@@ -799,7 +800,7 @@ export async function runPreflight(args: { softwareId: string; vpsId: string; ve
   return installer.validateRequirements(ctx)
 }
 
-// ---------- Ad-hoc steps for service actions (uninstall, etc.) ----------
+// ---------- Ad-hoc steps for service actions (uninstall, update, etc.) ----------
 
 export async function runAdhocSteps(installationId: string, steps: PlanStep[], actionLabel: string): Promise<void> {
   const row = getInstallationRow(installationId)

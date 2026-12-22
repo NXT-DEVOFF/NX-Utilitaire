@@ -9,7 +9,7 @@ export type AccessMode = 'ip' | 'domain'
 export const ACCESS_MODE_KEY = 'access_mode'
 
 /** Fields that only make sense when the service is exposed through a domain. */
-export const ACCESS_HIDDEN_IN_IP_MODE = ['domain', 'ssl', 'ssl_email', 'public_url'] as const
+export const ACCESS_HIDDEN_IN_IP_MODE = ['domain', 'ssl', 'ssl_email'] as const
 
 export const ACCESS_MODE_CHOICES: { value: AccessMode; label: string; description: string }[] = [
   {
@@ -31,7 +31,7 @@ export function accessModeField(defaultMode: AccessMode = 'ip', help?: string): 
     type: 'select',
     default: defaultMode,
     group: 'domain',
-    options: ACCESS_MODE_CHOICES.map((c) => ({ label: c.label, value: c.value })),
+    options: ACCESS_MODE_CHOICES.map((c) => ({ label: c.label, value: c.value, description: c.description })),
     help: help ?? 'Choisissez l’accès par adresse IP (aucun domaine requis) ou par sous-domaine/domaine (nom pointé vers le VPS).'
   }
 }

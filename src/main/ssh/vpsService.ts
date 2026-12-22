@@ -228,6 +228,7 @@ export function removeVps(id: string): void {
   disconnectSession(id)
   run('DELETE FROM vps WHERE id = ?', [id])
   run('DELETE FROM domains WHERE vps_id = ?', [id])
+  run('DELETE FROM backup_schedules WHERE vps_id = ?', [id])
   audit('vps.delete', `VPS ${row.name} (${row.host}) supprimé`)
   addActivity('vps', 'warn', `VPS « ${row.name} » supprimé`, null, row.name)
   emitEvent({ type: 'activity' })

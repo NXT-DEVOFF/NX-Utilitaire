@@ -10,11 +10,11 @@ Chaque module de ce dossier implémente l’interface commune `InstallerModule`
 | `generatePlan(ctx)` | Étapes bash + vérifications + informations de résultat. |
 | `getStatus(ctx)` | État réel du service sur le VPS. |
 | `verifyInstallation(ctx)` | Vérification après installation. |
-| `update(ctx)` | Mise à jour (si prise en charge). |
-| `uninstall(ctx)` | Désinstallation (piles Docker Compose). |
+| `update(ctx)` | Étapes de mise à jour (Adminer, phpMyAdmin, Wings) ; les piles Docker Compose utilisent la mise à jour générique (`docker compose pull` puis recréation des conteneurs). |
+| `uninstall(ctx)` | Désinstallation (piles Docker Compose et services natifs pris en charge : Apache, Caddy, Nginx, Redis, Adminer, phpMyAdmin, WireGuard, Wings, Pterodactyl Panel). |
 | `rollback(ctx)` | Retour arrière (si pris en charge). |
 
-Les méthodes non prises en charge sont absentes : l’interface les affiche « À venir ».
+Les méthodes non prises en charge sont absentes : l’interface affiche alors une mise à jour ou une désinstallation manuelle.
 
 ## Modules réels
 
@@ -22,13 +22,13 @@ Les méthodes non prises en charge sont absentes : l’interface les affiche « 
 |---|---|---|---|
 | `docker` | Docker + Docker Compose | Dépôt officiel Docker (`get.docker.com`) | Ubuntu, Debian, dérivés ; systemd. |
 | `mariadb` | MariaDB | Paquet de la distribution | Base et utilisateur dédiés, écoute locale par défaut. |
-| `mysql` | MySQL | Paquet `mysql-server` officiel Ubuntu 22.04 / 24.04 | MySQL 8.0, compte root en `auth_socket`, base et utilisateur dédiés en option. |
+| `mysql` | MySQL | Paquet `mysql-server` Ubuntu ou dépôt officiel Oracle MySQL 8.4 LTS sur Debian | Compte root en `auth_socket`, base et utilisateur dédiés en option. |
 | `postgresql` | PostgreSQL | Paquets `postgresql` / `postgresql-server` de la distribution | Rôle et base créés via `psql`, écoute locale par défaut, option `listen_addresses = '*'` + `pg_hba.conf` scram-sha-256. |
 | `redis` | Redis | Paquet de la distribution | Écoute locale, mot de passe facultatif. |
 | `nginx` | Nginx | Paquet de la distribution | Hôte virtuel par domaine, Certbot facultatif. |
 | `phpmyadmin` | phpMyAdmin | Archive officielle `files.phpmyadmin.net` | Version vérifiée (`5.x.y`), Nginx + PHP-FPM, HTTPS facultatif. |
 | `adminer` | Adminer | Release GitHub officielle `vrana/adminer` | Fichier PHP unique (`adminer-x.y.z.php`), Nginx + PHP-FPM, HTTP Basic, HTTPS facultatif (domaine + port 80). |
-| `pterodactyl` | Pterodactyl Panel | Release GitHub `pterodactyl/panel` | PHP 8.3, MariaDB, Redis, Nginx, worker `pteroq`, cron, compte admin via `p:user:make`. |
+| `pterodactyl` | Pterodactyl Panel | Release GitHub `pterodactyl/panel` | PHP 8.3 (dépôts de la distribution ou Sury sur Debian / Ubuntu 22.04 / 26.04), MariaDB, Redis, Nginx, worker `pteroq`, cron, compte admin via `p:user:make` ; la désinstallation retire le panel, `pteroq`, le cron, le site Nginx et le certificat éventuel, en conservant la base `panel` et les services partagés. |
 | `wings` | Pterodactyl Wings | Release GitHub `pterodactyl/wings` | Binaire officiel (`wings_linux_amd64/arm64`), `wings configure` avec le jeton fourni par le panel. |
 | `featherpanel` | FeatherPanel | Docker Compose officiel (`By hand`, branche `main`) | `docker-compose.yml` officiel + `.env` documenté (droits 600), port 4831 ; domaine facultatif : Nginx (modèle officiel) + Certbot ; premier compte inscrit = administrateur ; la désinstallation retire aussi la configuration Nginx. |
 | `nginx-proxy-manager` | Nginx Proxy Manager | Docker Compose (`jc21/nginx-proxy-manager`) | Ports 80/443/81, volumes persistants, compte administrateur créé au démarrage (`INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD`) — l’image récente n’a plus de compte par défaut. |
@@ -43,7 +43,7 @@ Les méthodes non prises en charge sont absentes : l’interface les affiche « 
 | `netdata` | Netdata | Docker Compose (`netdata/netdata:stable`) | Exemple officiel : `network_mode: host`, `NETDATA_LISTENER_PORT`, volumes nommés, API `/api/v1/info`. |
 | `beszel` | Beszel | Docker Compose (`henrygd/beszel:latest`) | Hub seul (port 8090, `./beszel_data`) ; l’agent est ajouté depuis l’interface (clé et jeton générés par le hub). |
 | `nextcloud` | Nextcloud | Docker Compose (`nextcloud:apache`, `mariadb:lts`, `redis:alpine`, cron `/cron.sh`) | `NEXTCLOUD_TRUSTED_DOMAINS` (IP du VPS + domaine), compte admin au premier démarrage, attente de `status.php` (`installed: true`). |
-| `vaultwarden` | Vaultwarden | Docker Compose (`vaultwarden/server:latest`) | Écoute `127.0.0.1` uniquement, `DOMAIN` et `SIGNUPS_ALLOWED` officiels, endpoint `/alive`. |
+| `vaultwarden` | Vaultwarden | Docker Compose (`vaultwarden/server:latest`) | Écoute `127.0.0.1` uniquement, `DOMAIN` et `SIGNUPS_ALLOWED` officiels, endpoint `/alive` ; accès par sous-domaine avec Nginx et Let’s Encrypt facultatif, ou accès local avec `public_url` pour un reverse proxy externe. |
 | `wireguard` | WireGuard | Paquets `wireguard` + `wireguard-tools` | Clé serveur générée par `wg genkey` (0600), `wg0.conf` avec la clé publique du client, NAT iptables et `ip_forward` optionnels. |
 | `cloudflare-tunnel` | Cloudflare Tunnel | Docker Compose (`cloudflare/cloudflared:latest`) | `tunnel --no-autoupdate run`, `TUNNEL_TOKEN` par fichier `.env` (0600), `network_mode: host`, attente de « Registered tunnel connection ». |
 | `silo` | Silo (stockage S3) | Docker Compose (`docker.io/pgsty/silo`, release épinglée) | Fork maintenu de MinIO : API S3 9000, console 9001, `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`, santé `/minio/health/live`. |

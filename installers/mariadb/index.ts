@@ -112,7 +112,6 @@ echo "Base et utilisateur configurés."
       steps,
       meta: {
         units: ['mariadb'],
-        supportsUpdate: false,
         uninstallable: false,
         result: {
           notes: p.db_name

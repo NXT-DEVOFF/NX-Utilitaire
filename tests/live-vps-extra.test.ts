@@ -1,7 +1,7 @@
 // Live integration test #2 against a REAL Debian 12 VPS (root account). Skipped unless NX_LIVE_HOST and NX_LIVE_PASS are set.
 // It runs the real application code (ssh2, SFTP, deployment engine, installers, services, backups) without mocks
 // for SSH or the network. It covers the other Debian-compatible installers (Portainer, Grafana, Prometheus,
-// Nginx Proxy Manager, phpMyAdmin without SSL, Nginx), the expected preflight refusals (MySQL, Pterodactyl)
+// Nginx Proxy Manager, phpMyAdmin without SSL, Nginx), that MySQL and Pterodactyl preflights accept Debian 12
 // and real SSH + SFTP backups.
 // Run it alone (it must not run in parallel with tests/live-vps.test.ts on the same VPS):
 //   NX_LIVE_HOST=203.0.113.10 NX_LIVE_PASS='...' npx vitest run tests/live-vps-extra.test.ts
@@ -141,12 +141,12 @@ live('VPS réel — autres installateurs et sauvegardes', () => {
     expect(check.stdout).toMatch(/Docker Compose version v?\d+\.\d+/)
   }, 400000)
 
-  it('refuse le préflight réel de MySQL et de Pterodactyl sur Debian 12 (distribution non prise en charge)', async () => {
+  it('accepte le préflight réel de MySQL et de Pterodactyl sur Debian 12 (distribution prise en charge)', async () => {
     const mysql = await engine.runPreflight({ softwareId: 'mysql', vpsId, version: 'distro', params: {} })
-    expect(mysql.ok).toBe(false)
     const mysqlDistro = mysql.checks.find((c) => c.label === 'Distribution Linux')
-    expect(mysqlDistro?.status).toBe('error')
-    expect(mysqlDistro?.detail).toMatch(/n’est pas prise en charge/)
+    expect(mysqlDistro?.status).toBe('ok')
+    expect(mysqlDistro?.detail).toMatch(/Debian GNU\/Linux 12/)
+    // Other checks may depend on the VPS state (for example port 3306 already used by MariaDB).
 
     const pterodactyl = await engine.runPreflight({
       softwareId: 'pterodactyl',
@@ -164,11 +164,10 @@ live('VPS réel — autres installateurs et sauvegardes', () => {
         db_password: 'DbPass_2026'
       }
     })
-    expect(pterodactyl.ok).toBe(false)
-    // Other errors may exist depending on the VPS state (for example port 80 already used by Nginx).
+    // Other checks may depend on the VPS state (for example port 80 already used by Nginx).
     const pteroDistro = pterodactyl.checks.find((c) => c.label === 'Distribution Linux')
-    expect(pteroDistro?.status).toBe('error')
-    expect(pteroDistro?.detail).toMatch(/n’est pas prise en charge/)
+    expect(pteroDistro?.status).toBe('ok')
+    expect(pteroDistro?.detail).toMatch(/Debian GNU\/Linux 12/)
   }, 120000)
 
   it('installe Portainer CE réellement (HTTPS 9443), vérifie le service puis le désinstalle', async () => {
@@ -271,7 +270,7 @@ live('VPS réel — autres installateurs et sauvegardes', () => {
     await freePorts([8080, 8443, 8181])
   }, 660000)
 
-  it('installe phpMyAdmin réellement sans SSL (Nginx, PHP-FPM, MariaDB locale), vérifie l’authentification HTTP puis refuse la désinstallation', async () => {
+  it('installe phpMyAdmin réellement sans SSL (Nginx, PHP-FPM, MariaDB locale), vérifie l’authentification HTTP puis le désinstalle', async () => {
     // A previous run of this file leaves Nginx (and phpMyAdmin) installed on the test VPS.
     // Stop it so port 80 is free for the preflight; the installer starts Nginx again.
     const nginxState = await execVps(vpsId, 'systemctl is-active nginx 2>/dev/null || true')
@@ -299,8 +298,7 @@ live('VPS réel — autres installateurs et sauvegardes', () => {
     expect(done.result.adminUrl).toBe('http://pma.example.com')
     expect(done.result.username).toBe('pmaadmin')
     expect(done.result.version).toBe(version)
-    await expectService(id, 'systemd', false)
-    await expect(services.uninstallService(id)).rejects.toThrow(/À venir/)
+    await expectService(id, 'systemd', true)
     // Without credentials, HTTP Basic answers 401.
     const noAuth = await execVps(vpsId, "curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'Host: pma.example.com' http://127.0.0.1/ || true")
     expect(noAuth.stdout.trim()).toBe('401')
@@ -318,9 +316,15 @@ live('VPS réel — autres installateurs et sauvegardes', () => {
     const servicesActive = await execVps(vpsId, `systemctl is-active nginx "php$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')-fpm" 2>/dev/null | tr '\\n' ',' || true`)
     expect(servicesActive.stdout).toMatch(/active,active/)
     expect(logsText(id)).not.toContain('PmaWebPass_Test')
+    await services.uninstallService(id)
+    expect((await services.listServices()).some((s) => s.installationId === id)).toBe(false)
+    const gone = await execVps(vpsId, 'test ! -e /usr/share/phpmyadmin/index.php && test ! -e /etc/nginx/sites-enabled/nx-phpmyadmin.conf && echo clean || echo present')
+    expect(gone.stdout.trim()).toBe('clean')
+    const nginxStillActive = await execVps(vpsId, 'systemctl is-active nginx 2>/dev/null || true')
+    expect(nginxStillActive.stdout.trim()).toBe('active')
   }, 780000)
 
-  it('installe Nginx sur le VPS (déjà présent pour phpMyAdmin), vérifie la version puis refuse la désinstallation', async () => {
+  it('installe Nginx sur le VPS (déjà présent après phpMyAdmin), vérifie la version puis le désinstalle', async () => {
     const pre = await engine.runPreflight({ softwareId: 'nginx', vpsId, version: 'distro', params: {} })
     expect(pre.ok, JSON.stringify(pre.checks)).toBe(true)
     const started = await engine.startDeployments({ softwareId: 'nginx', vpsIds: [vpsId], version: 'distro', params: {}, simulate: false })
@@ -328,12 +332,15 @@ live('VPS réel — autres installateurs et sauvegardes', () => {
     const done = await waitInstallation(nginxId, 300000)
     expect(done.status, `${done.error} — ${tailLogs(nginxId)}`).toBe('success')
     expect(done.result.version).toMatch(/^\d+\.\d+\.\d+/)
-    await expectService(nginxId, 'systemd', false)
-    await expect(services.uninstallService(nginxId)).rejects.toThrow(/À venir/)
+    await expectService(nginxId, 'systemd', true)
     const ver = await execVps(vpsId, 'nginx -v 2>&1')
     expect(ver.stdout).toContain('nginx/')
     const conf = await execVps(vpsId, 'nginx -t 2>&1')
     expect(conf.stdout + conf.stderr).toMatch(/syntax is ok/)
+    await services.uninstallService(nginxId)
+    expect((await services.listServices()).some((s) => s.installationId === nginxId)).toBe(false)
+    const gone = await execVps(vpsId, 'command -v nginx >/dev/null 2>&1 && echo present || echo clean')
+    expect(gone.stdout.trim()).toBe('clean')
   }, 330000)
 
   it('crée, vérifie, télécharge par SFTP et supprime une vraie sauvegarde (configurations + dump SQL)', async () => {

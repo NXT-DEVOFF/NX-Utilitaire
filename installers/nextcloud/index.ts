@@ -244,7 +244,6 @@ echo "Proxy de confiance configuré."
       meta: {
         units: accessUnits(access, ['docker']),
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url,

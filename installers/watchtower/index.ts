@@ -108,7 +108,6 @@ echo "Watchtower actif : mode opt-in (étiquette watchtower.enable=true), planif
       meta: {
         units: ['docker'],
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           version: 'latest',

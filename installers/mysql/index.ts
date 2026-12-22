@@ -42,8 +42,8 @@ export const mysqlInstaller: InstallerModule = {
     return [
       {
         value: 'distro',
-        label: 'Paquet mysql-server des dépôts officiels Ubuntu',
-        detail: 'MySQL 8.0 maintenu par Ubuntu — aucune archive tierce n’est utilisée'
+        label: 'Paquet mysql-server Ubuntu ou dépôt officiel Oracle MySQL (Debian)',
+        detail: 'Ubuntu : MySQL maintenu par Ubuntu ; Debian : MySQL 8.4 LTS du dépôt officiel Oracle'
       }
     ]
   },
@@ -51,8 +51,11 @@ export const mysqlInstaller: InstallerModule = {
   async validateRequirements(ctx: InstallerContext): Promise<PreflightResult> {
     const facts = await collectHost(ctx)
     const checks = evaluateHost(facts, {
-      distros: ['ubuntu'],
-      versions: { ubuntu: ['22.04', '24.04'] },
+      distros: ['ubuntu', 'debian'],
+      versions: {
+        ubuntu: ['22.04', '24.04', '26.04'],
+        debian: ['11', '12', '13']
+      },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 512,
       recRamMb: 1024,
@@ -78,16 +81,35 @@ export const mysqlInstaller: InstallerModule = {
     const steps: PlanStep[] = [
       {
         id: 'install',
-        title: 'Installation de MySQL Server (dépôts officiels Ubuntu)',
-        description: 'Le paquet mysql-server installe MySQL 8.0 et le service systemd mysql. Le compte root reste protégé par auth_socket (accès local root uniquement).',
+        title: 'Installation de MySQL Server (dépôt Ubuntu ou dépôt officiel Oracle MySQL)',
+        description: 'Ubuntu : paquet mysql-server des dépôts Ubuntu. Debian : dépôt APT officiel Oracle MySQL (MySQL 8.4 LTS). Le compte root reste protégé par auth_socket (accès local root uniquement).',
         script: `if ! command -v apt-get >/dev/null 2>&1; then
-  echo "Distribution non prise en charge : Ubuntu 22.04 ou 24.04 est requis." >&2; exit 1
+  echo "Distribution non prise en charge : Ubuntu ou Debian (et dérivés) est requis." >&2; exit 1
 fi
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
-apt-get install -y mysql-server mysql-client
+. /etc/os-release
+BASE_ID="\${ID:-}"
+BASE_CODENAME="\${VERSION_CODENAME:-}"
+case " \${ID_LIKE:-} " in
+  *" ubuntu "*) BASE_ID="ubuntu"; BASE_CODENAME="\${UBUNTU_CODENAME:-\${VERSION_CODENAME:-}}" ;;
+  *" debian "*) BASE_ID="debian"; BASE_CODENAME="\${DEBIAN_CODENAME:-\${VERSION_CODENAME:-}}" ;;
+esac
+if [ "$BASE_ID" = "ubuntu" ]; then
+  apt-get update -y
+  apt-get install -y mysql-server mysql-client
+else
+  apt-get update -y
+  apt-get install -y curl ca-certificates gnupg
+  install -d -m 0755 /etc/apt/keyrings
+  curl -fsSL https://repo.mysql.com/RPM-GPG-KEY-mysql-2025 | gpg --dearmor --yes -o /etc/apt/keyrings/mysql.gpg
+  chmod a+r /etc/apt/keyrings/mysql.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian/ $BASE_CODENAME mysql-8.4-lts" > /etc/apt/sources.list.d/mysql.list
+  apt-get update -y
+  apt-get install -y mysql-community-server mysql-community-client
+fi
 systemctl enable --now mysql
 systemctl is-active --quiet mysql
+mysql --version
 `,
         verify: 'mysql -N -e "SELECT VERSION();" && systemctl is-active --quiet mysql'
       }
@@ -119,7 +141,6 @@ echo "Base et utilisateur configurés."
       steps,
       meta: {
         units: ['mysql'],
-        supportsUpdate: false,
         uninstallable: false,
         result: {
           notes: p.db_name

@@ -180,7 +180,6 @@ echo "Base « $NX_DB_NAME » et rôle « $NX_DB_USER » prêts."
       steps,
       meta: {
         units: ['postgresql'],
-        supportsUpdate: false,
         uninstallable: false,
         result: {
           version: 'distro',

@@ -118,7 +118,6 @@ ${httpCodeSnippet('-k https://127.0.0.1:$NX_PORT/', HTTP_OK)}echo "Portainer ré
       meta: {
         units: accessUnits(access, ['docker']),
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url,

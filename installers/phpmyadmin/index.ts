@@ -1,6 +1,6 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
-import { accessHostPorts, certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessHostPorts, certbotDeleteStep, certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
 import { phpMyAdminVersions } from '../../src/main/updates/versionService'
 import { accessModeField, accessUrl, domainField, resolveAccess, sslEmailField, sslField } from '../../src/shared/access'
 import { validateHost, validateIpList, validatePort, validateUnixUser } from '../../src/shared/validators'
@@ -55,7 +55,7 @@ export const phpMyAdminInstaller: InstallerModule = {
     const { freePorts, reusableNginxPorts } = accessHostPorts(access, [80])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
-      versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
+      minVersions: { ubuntu: '22.04', debian: '12' },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 512,
       minDiskGb: 2,
@@ -202,8 +202,7 @@ ${httpCodeSnippet(urlExpr, '401|403')}`,
       steps,
       meta: {
         units: ['nginx'],
-        supportsUpdate: false,
-        uninstallable: false,
+        uninstallable: true,
         result: {
           url: baseUrl,
           adminUrl: baseUrl,
@@ -267,5 +266,74 @@ ${httpCodeSnippet(urlExpr, '401|403')}`,
         'La base de données n’est jamais exposée directement : phpMyAdmin se connecte au serveur SQL configuré.'
       ]
     }
+  },
+
+  async update(ctx: InstallerContext): Promise<PlanStep[]> {
+    const version = ctx.version
+    if (!/^5\.\d+\.\d+$/.test(version)) throw new Error('Version phpMyAdmin invalide.')
+    return [
+      {
+        id: 'update',
+        title: `Mise à jour de phpMyAdmin vers ${version}`,
+        description: 'Télécharge l’archive officielle, conserve config.inc.php puis bascule vers la nouvelle version. Nginx, PHP et l’authentification HTTP restent inchangés.',
+        env: { NX_VERSION: version },
+        script: `if [ ! -s /usr/share/phpmyadmin/config.inc.php ] && [ -s /usr/share/phpmyadmin.old/config.inc.php ]; then
+  rm -rf /usr/share/phpmyadmin
+  mv /usr/share/phpmyadmin.old /usr/share/phpmyadmin
+fi
+test -s /usr/share/phpmyadmin/config.inc.php
+rm -rf /usr/share/phpmyadmin.new /usr/share/phpmyadmin.old
+mkdir -p /usr/share/phpmyadmin.new
+if ! curl -fsSL "https://files.phpmyadmin.net/phpMyAdmin/\${NX_VERSION}/phpMyAdmin-\${NX_VERSION}-all-languages.tar.gz" | tar -xz -C /usr/share/phpmyadmin.new --strip-components=1; then
+  rm -rf /usr/share/phpmyadmin.new
+  echo "Téléchargement de phpMyAdmin échoué." >&2
+  exit 1
+fi
+if [ ! -s /usr/share/phpmyadmin.new/index.php ]; then
+  rm -rf /usr/share/phpmyadmin.new
+  echo "Archive phpMyAdmin invalide." >&2
+  exit 1
+fi
+cp -p /usr/share/phpmyadmin/config.inc.php /usr/share/phpmyadmin.new/config.inc.php
+chown -R www-data:www-data /usr/share/phpmyadmin.new
+mv /usr/share/phpmyadmin /usr/share/phpmyadmin.old
+if ! mv /usr/share/phpmyadmin.new /usr/share/phpmyadmin; then
+  rm -rf /usr/share/phpmyadmin.new
+  mv /usr/share/phpmyadmin.old /usr/share/phpmyadmin
+  echo "Basculement vers la nouvelle version impossible : ancienne version restaurée." >&2
+  exit 1
+fi
+rm -rf /usr/share/phpmyadmin.old
+PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
+if systemctl is-active --quiet "php\${PHP_VER}-fpm" 2>/dev/null; then
+  systemctl reload "php\${PHP_VER}-fpm" >/dev/null 2>&1 || true
+fi
+echo "phpMyAdmin \${NX_VERSION} installé."
+`,
+        verify: 'test -s /usr/share/phpmyadmin/index.php && test -s /usr/share/phpmyadmin/config.inc.php && test ! -e /usr/share/phpmyadmin.old && echo "phpMyAdmin à jour"'
+      }
+    ]
+  },
+
+  async uninstall(ctx: InstallerContext) {
+    const access = resolveAccess(ctx.params, 'domain')
+    const steps: PlanStep[] = [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation de phpMyAdmin',
+        description: 'Retire le site, l’authentification HTTP et les fichiers phpMyAdmin. Nginx, PHP et la base de données ne sont pas supprimés.',
+        script: `rm -f /etc/nginx/sites-enabled/nx-phpmyadmin.conf /etc/nginx/sites-available/nx-phpmyadmin.conf
+rm -f /etc/nginx/.htpasswd-pma /etc/nginx/snippets/nx-pma-allow.conf
+rm -rf /usr/share/phpmyadmin
+if command -v nginx >/dev/null 2>&1; then
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+fi
+echo "phpMyAdmin désinstallé (Nginx, PHP et les bases de données sont conservés)."
+`,
+        verify: 'test ! -e /usr/share/phpmyadmin/index.php && test ! -e /etc/nginx/sites-available/nx-phpmyadmin.conf && echo "phpMyAdmin retiré"'
+      }
+    ]
+    if (access.ssl) steps.push({ ...certbotDeleteStep(), env: { NX_DOMAIN: access.domain } })
+    return steps
   }
 }

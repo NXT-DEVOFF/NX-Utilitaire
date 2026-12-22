@@ -28,7 +28,7 @@
 | `src/main/security` | Chiffrement DPAPI, masquage des secrets, journal d’audit. |
 | `src/main/database` | Base SQLite locale (sql.js), sauvegarde différée sur disque. |
 | `src/main/services` | État des services, mises à jour, désinstallation. |
-| `src/main/backups` | Sauvegardes manuelles (archive tar + dump SQL, téléchargement SFTP, empreinte SHA-256). |
+| `src/main/backups` | Sauvegardes manuelles et planifiées (archive tar + dump SQL, téléchargement SFTP, empreinte SHA-256, planificateur local). |
 | `src/main/monitoring` | Métriques CPU/RAM/disque des VPS. |
 | `src/main/domains` | Vérifications DNS, ports et TLS réelles. |
 | `src/main/updates` | Récupération des versions officielles (GitHub, phpMyAdmin). |
@@ -63,22 +63,46 @@
 6. En fin de parcours, le résultat (URL, identifiants non secrets, services) est
    enregistré et affiché.
 
+## Sauvegardes planifiées
+
+Le processus principal démarre un planificateur local (`backupScheduleService`) qui
+vérifie chaque minute les planifications actives arrivées à échéance et appelle le
+service de sauvegarde existant. Les planifications sont stockées dans la table
+`backup_schedules` (fréquence quotidienne ou intervalle de 1 à 168 heures) ; aucun
+cron n’est installé sur le VPS. Une planification aux réglages invalides est
+désactivée avec une erreur. À la fermeture, l’application attend la fin de la
+sauvegarde en cours (15 s au maximum) avant de fermer SSH et la base. La suppression
+d’un VPS supprime ses planifications.
+
+## Mises à jour des services
+
+`serviceManager.updateService` relit les paramètres chiffrés de l’installation et exécute les
+étapes fournies par `installer.update(ctx)` (Adminer, phpMyAdmin, Wings) ou par
+`composeUpdateSteps` pour les piles Docker Compose éligibles (`docker compose pull`, puis
+`up -d --remove-orphans`). Les scripts passent par `runAdhocSteps` avec `NX_VERSION` remplacé par
+la version cible via `step.env` et les secrets masqués. Pour les services versionnés,
+`verifyInstallation` contrôle le service après l’opération avant d’enregistrer la nouvelle
+version ; un verrou en mémoire empêche deux opérations simultanées sur un même service. Les
+piles Docker Compose conservent leurs fichiers, volumes et données ; seuls les conteneurs dont
+l’image a changé sont recréés, et la vérification attend que tous les services de la pile soient
+actifs. Les piles Nextcloud, GitLab, FeatherPanel et Silo sont exclues de la mise à jour
+générique (saut de version majeur, fichier Compose téléchargé ou version épinglée).
+
 ## Sécurité
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` pour le preload.
 - CSP restrictive dans `index.html`.
 - Secrets chiffrés par DPAPI (`safeStorage`), jamais renvoyés en clair au renderer
-  après enregistrement (sauf saisie en cours).
+  après enregistrement (sauf saisie en cours). Le jeton API Cloudflare (portées
+  `Zone:Read` et `DNS:Edit` uniquement) est stocké chiffré dans la table
+  `cloudflare_config` ; les identifiants de compte Cloudflare ne sont jamais demandés.
 - Empreinte de l’hôte SSH mémorisée (TOFU) ; tout changement bloque la connexion
   jusqu’à confirmation explicite.
 - Aucune désactivation automatique de pare-feu.
 - Les commandes à privilèges utilisent `sudo` ; le mot de passe n’est jamais
   écrit sur disque ni affiché.
 
-## Limites connues (marquées « À venir » dans l’interface)
+## Limites connues
 
-- Mises à jour en un clic (la vérification de version est réelle).
-- Désinstallation des services systemd (les piles Docker Compose sont désinstallables ; les services natifs ne le sont pas).
-- Sauvegardes planifiées.
-- Configuration DNS Cloudflare, génération de configuration Nginx/SSL et renouvellement.
-- Reverse proxy HTTPS et certificats pour les services applicatifs (Nextcloud, Vaultwarden, Gitea, GitLab, Silo) : l’accès HTTPS reste à configurer sur le VPS.
+- Mise à jour manuelle requise pour Pterodactyl Panel, les bases de données (MariaDB, MySQL, PostgreSQL), les paquets système (Apache, Nginx, Redis, Caddy, WireGuard, Docker Engine/Compose) et les piles Nextcloud, GitLab, FeatherPanel et Silo ; Adminer, phpMyAdmin, Wings et les 12 piles Docker Compose éligibles se mettent à jour depuis l’application (téléchargement d’image et recréation des conteneurs pour Compose).
+- Désinstallation manuelle requise pour les bases de données (MariaDB, MySQL, PostgreSQL) et Docker Engine/Compose ; les autres services natifs (y compris Pterodactyl Panel, en conservant la base `panel` et les services partagés) et les piles Docker Compose se désinstallent depuis l’application.

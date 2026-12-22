@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { spawnSync } from 'child_process'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Electron APIs are replaced so the real database and main-process modules run under Node.
@@ -49,9 +50,10 @@ import { initSettings, getSettings, updateSettings } from '../src/main/services/
 import { initAudit, audit } from '../src/main/security/audit'
 import * as vpsService from '../src/main/ssh/vpsService'
 import * as domains from '../src/main/domains/domainService'
+import * as domainActions from '../src/main/domains/domainActions'
 import * as backups from '../src/main/backups/backupService'
 import * as services from '../src/main/services/serviceManager'
-import { execVps } from '../src/main/ssh/scriptRunner'
+import { execVps, runVpsScript } from '../src/main/ssh/scriptRunner'
 import { uploadBuffer, execRaw } from '../src/main/ssh/sshManager'
 import { getInstaller } from '../src/main/deployment/registry'
 
@@ -90,6 +92,8 @@ beforeEach(() => {
   vi.mocked(execVps).mockClear()
   vi.mocked(uploadBuffer).mockClear()
   vi.mocked(execRaw).mockClear()
+  vi.mocked(runVpsScript).mockReset()
+  vi.mocked(runVpsScript).mockResolvedValue({ code: 0, stdout: '', stderr: '' })
   vi.mocked(getInstaller).mockImplementation(registryState.real)
   vi.mocked(execVps).mockImplementation(async (_vpsId: string, command: string) => {
     if (command.includes('ps --format')) return { code: 0, stdout: 'nx-grafana running\n', stderr: '' }
@@ -113,6 +117,7 @@ interface InstOpts {
   meta?: Record<string, unknown>
   result?: Record<string, unknown>
   publicParams?: Record<string, unknown>
+  params?: Record<string, unknown>
 }
 
 function insertInstallation(id: string, opts: InstOpts): void {
@@ -130,7 +135,7 @@ function insertInstallation(id: string, opts: InstOpts): void {
       opts.version,
       opts.status ?? 'success',
       JSON.stringify(opts.publicParams ?? {}),
-      encrypt('{}'),
+      encrypt(JSON.stringify(opts.params ?? {})),
       JSON.stringify(opts.meta ?? {}),
       JSON.stringify(opts.result ?? {}),
       opts.simulation ?? 0,
@@ -170,6 +175,11 @@ describe('Paramètres', () => {
   })
 })
 
+function bashSyntaxCheck(script: string, label: string): void {
+  const res = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' })
+  expect(res.status, `${label} : ${res.stderr}`).toBe(0)
+}
+
 describe('Domaines', () => {
   it('valide, crée, liste et supprime un domaine', () => {
     const vpsId = makeVps('VPS Domaines', '203.0.113.30')
@@ -185,6 +195,109 @@ describe('Domaines', () => {
     domains.removeDomain(created.id)
     expect(domains.listDomains().some((d) => d.id === created.id)).toBe(false)
     expect(() => domains.removeDomain(created.id)).toThrow(/introuvable/)
+  })
+
+  it('génère et vérifie une configuration Nginx HTTP puis SSL (SSH simulé)', async () => {
+    const vpsId = makeVps('VPS Proxy', '203.0.113.40')
+    const d = domains.createDomain({ name: 'app.example.com', vpsId, type: 'sub' })
+    await expect(domainActions.configureDomainProxy({ domainId: d.id, port: 0, ssl: false })).rejects.toThrow(/Port invalide/)
+    await expect(domainActions.configureDomainProxy({ domainId: 'inconnu', port: 3000, ssl: false })).rejects.toThrow(/introuvable/)
+    await expect(domainActions.configureDomainProxy({ domainId: d.id, port: 80, ssl: false })).rejects.toThrow(/80 et 443/)
+    await expect(domainActions.configureDomainProxy({ domainId: d.id, port: 3000, ssl: true, email: 'pas-un-email' })).rejects.toThrow(/E-mail/)
+    expect(vi.mocked(runVpsScript)).not.toHaveBeenCalled()
+
+    const calls: { script: string; env: Record<string, string> | undefined }[] = []
+    vi.mocked(runVpsScript).mockImplementation(async (_vpsId, script, opts) => {
+      calls.push({ script, env: opts?.env })
+      if (script.includes('CONF="/etc/nginx/sites-available/nx-app-example-com.conf"')) {
+        return { code: 0, stdout: 'CONF=/etc/nginx/sites-available/nx-app-example-com.conf\nnotAfter=Jun  1 12:00:00 2027 GMT\n', stderr: '' }
+      }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+
+    const http = await domainActions.configureDomainProxy({ domainId: d.id, port: 3000, ssl: false })
+    expect(http).toMatchObject({
+      domain: 'app.example.com',
+      upstreamPort: 3000,
+      ssl: false,
+      url: 'http://app.example.com',
+      configFile: '/etc/nginx/sites-available/nx-app-example-com.conf'
+    })
+    expect(calls).toHaveLength(2)
+    expect(calls[0].env).toEqual({ NX_DOMAIN: 'app.example.com' })
+    expect(calls[0].script).toContain('proxy_pass http://127.0.0.1:3000;')
+    expect(calls[0].script).toContain('nx-app-example-com.conf')
+    bashSyntaxCheck(calls[0].script, 'nginxProxyStep (domaine)')
+    expect(calls[1].script).toContain('nginx -t')
+    bashSyntaxCheck(calls[1].script, 'vérification proxy')
+
+    calls.length = 0
+    const ssl = await domainActions.configureDomainProxy({ domainId: d.id, port: 3000, ssl: true, email: 'admin@example.com' })
+    expect(ssl.ssl).toBe(true)
+    expect(ssl.url).toBe('https://app.example.com')
+    expect(ssl.certificateExpiresAt).toBe('2027-06-01T12:00:00.000Z')
+    expect(calls).toHaveLength(3)
+    expect(calls[0].env).toEqual({ NX_DOMAIN: 'app.example.com' })
+    expect(calls[1].env).toEqual({ NX_DOMAIN: 'app.example.com', NX_SSL_EMAIL: 'admin@example.com' })
+    expect(calls[1].script).toContain('certbot --nginx -d "$NX_DOMAIN"')
+    bashSyntaxCheck(calls[1].script, 'certbotStep (domaine)')
+    expect(calls[2].script).toContain('fullchain.pem')
+    bashSyntaxCheck(calls[2].script, 'vérification certificat')
+
+    vi.mocked(runVpsScript).mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'nginx: test failed' })
+    await expect(domainActions.configureDomainProxy({ domainId: d.id, port: 3000, ssl: false })).rejects.toThrow(/Nginx impossible.*nginx: test failed/)
+  })
+
+  it('retire la configuration Nginx si Certbot échoue', async () => {
+    const vpsId = makeVps('VPS Rollback', '203.0.113.42')
+    const d = domains.createDomain({ name: 'rollback.example.com', vpsId, type: 'sub' })
+    const calls: string[] = []
+    vi.mocked(runVpsScript).mockImplementation(async (_vpsId, script) => {
+      calls.push(script)
+      if (script.includes('certbot --nginx')) return { code: 1, stdout: '', stderr: 'Challenge failed' }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await expect(
+      domainActions.configureDomainProxy({ domainId: d.id, port: 3000, ssl: true, email: 'admin@example.com' })
+    ).rejects.toThrow(/certificat SSL a échoué.*Challenge failed.*La configuration Nginx a été retirée/)
+    expect(calls).toHaveLength(3)
+    expect(calls[0]).toContain('nx-rollback-example-com.conf')
+    expect(calls[1]).toContain('certbot --nginx')
+    expect(calls[2]).toContain('nx-rollback-example-com.conf')
+    expect(calls[2]).toContain('rm -f')
+    bashSyntaxCheck(calls[2], 'retrait configuration Nginx')
+  })
+
+  it('renouvelle un certificat via Certbot et valide les erreurs', async () => {
+    const vpsId = makeVps('VPS Renew', '203.0.113.41')
+    const d = domains.createDomain({ name: 'renew.example.com', vpsId, type: 'main' })
+    await expect(domainActions.renewDomainCertificate('inconnu')).rejects.toThrow(/introuvable/)
+    const calls: { script: string; env: Record<string, string> | undefined }[] = []
+    vi.mocked(runVpsScript).mockImplementation(async (_vpsId, script, opts) => {
+      calls.push({ script, env: opts?.env })
+      if (script.includes('certbot renew')) return { code: 0, stdout: 'notAfter=Jun  1 12:00:00 2027 GMT\n', stderr: '' }
+      return { code: 0, stdout: 'Nginx rechargé.\n', stderr: '' }
+    })
+    const res = await domainActions.renewDomainCertificate(d.id)
+    expect(res).toMatchObject({ domain: 'renew.example.com', expiresAt: '2027-06-01T12:00:00.000Z' })
+    expect(res.message).toContain('renew.example.com')
+    expect(calls).toHaveLength(2)
+    expect(calls[0].env).toEqual({ NX_DOMAIN: 'renew.example.com' })
+    expect(calls[0].script).toContain('certbot renew --cert-name "$NX_DOMAIN" --non-interactive --force-renewal $RENEW_FLAGS')
+    expect(calls[0].script).toContain('--no-random-sleep-on-renew')
+    expect(calls[0].script).not.toContain('systemctl reload nginx')
+    bashSyntaxCheck(calls[0].script, 'renouvellement certificat')
+    expect(calls[1].script).toContain('systemctl reload nginx')
+    expect(calls[1].script).not.toContain('|| true')
+    bashSyntaxCheck(calls[1].script, 'rechargement Nginx')
+
+    vi.mocked(runVpsScript).mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'Certbot introuvable' })
+    await expect(domainActions.renewDomainCertificate(d.id)).rejects.toThrow(/Renouvellement du certificat impossible.*Certbot introuvable/)
+
+    vi.mocked(runVpsScript)
+      .mockResolvedValueOnce({ code: 0, stdout: 'notAfter=Jun  1 12:00:00 2027 GMT\n', stderr: '' })
+      .mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'Job for nginx.service failed' })
+    await expect(domainActions.renewDomainCertificate(d.id)).rejects.toThrow(/Certificat renouvelé, mais rechargement Nginx impossible.*nginx.service failed/)
   })
 })
 
@@ -212,7 +325,7 @@ describe('Services — état, actions et désinstallation', () => {
       softwareName: 'Grafana',
       version: 'latest',
       vpsId,
-      meta: { units: ['docker'], composeDir: '/opt/grafana', supportsUpdate: false, uninstallable: true },
+      meta: { units: ['docker'], composeDir: '/opt/grafana', uninstallable: true },
       result: { url: 'http://203.0.113.32:3000', adminUrl: 'http://203.0.113.32:3000/login', version: 'latest' }
     })
     insertInstallation('svc-redis', {
@@ -221,7 +334,7 @@ describe('Services — état, actions et désinstallation', () => {
       softwareName: 'Redis',
       version: 'distro',
       vpsId,
-      meta: { units: ['redis-server'], supportsUpdate: false, uninstallable: false }
+      meta: { units: ['redis-server'], uninstallable: false }
     })
     // Une installation simulée n’est jamais un service.
     insertInstallation('svc-simule', { installerId: 'grafana', softwareId: 'grafana', softwareName: 'Grafana', version: 'latest', vpsId, simulation: 1 })
@@ -238,7 +351,8 @@ describe('Services — état, actions et désinstallation', () => {
     const redis = list.find((s) => s.installationId === 'svc-redis')!
     expect(redis.status).toBe('running')
     expect(redis.type).toBe('systemd')
-    expect(redis.uninstallable).toBe(false)
+    // Native installers expose uninstall(): Redis is now removable even with older stored metadata.
+    expect(redis.uninstallable).toBe(true)
 
     await expect(services.getServiceStatus('svc-echec')).rejects.toThrow(/pas installé/)
     const status = await services.getServiceStatus('svc-grafana')
@@ -254,7 +368,7 @@ describe('Services — état, actions et désinstallation', () => {
       softwareName: 'Grafana',
       version: 'latest',
       vpsId,
-      meta: { units: ['docker'], composeDir: '/opt/grafana', supportsUpdate: false, uninstallable: true },
+      meta: { units: ['docker'], composeDir: '/opt/grafana', uninstallable: true },
       result: { url: 'http://203.0.113.33:3000', version: 'latest' }
     })
     await expect(services.serviceAction('svc-action', 'invalide' as never)).rejects.toThrow(/Action invalide/)
@@ -273,14 +387,14 @@ describe('Services — état, actions et désinstallation', () => {
   it('refuse la désinstallation non prise en charge, puis désinstalle une pile Docker et la retire', async () => {
     const vpsId = makeVps('VPS Uninstall', '203.0.113.34')
     insertInstallation('svc-sys', {
-      installerId: 'redis',
-      softwareId: 'redis',
-      softwareName: 'Redis',
+      installerId: 'postgresql',
+      softwareId: 'postgresql',
+      softwareName: 'PostgreSQL',
       version: 'distro',
       vpsId,
-      meta: { units: ['redis-server'], supportsUpdate: false, uninstallable: false }
+      meta: { units: ['postgresql'], uninstallable: false }
     })
-    await expect(services.uninstallService('svc-sys')).rejects.toThrow(/À venir/)
+    await expect(services.uninstallService('svc-sys')).rejects.toThrow(/pas prise en charge/)
 
     insertInstallation('svc-g-2', {
       installerId: 'grafana',
@@ -288,7 +402,7 @@ describe('Services — état, actions et désinstallation', () => {
       softwareName: 'Grafana',
       version: 'latest',
       vpsId,
-      meta: { units: ['docker'], composeDir: '/opt/grafana', supportsUpdate: false, uninstallable: true },
+      meta: { units: ['docker'], composeDir: '/opt/grafana', uninstallable: true },
       result: { url: 'http://203.0.113.34:3000', version: 'latest' }
     })
     await services.uninstallService('svc-g-2')
@@ -308,9 +422,63 @@ describe('Services — état, actions et désinstallation', () => {
     await expect(services.uninstallService('svc-g-2')).rejects.toThrow(/déjà désinstallé/)
   })
 
+  it('désinstalle un service systemd natif (WireGuard) via ses étapes dédiées', async () => {
+    const vpsId = makeVps('VPS Uninstall Native', '203.0.113.37')
+    insertInstallation('svc-native', {
+      installerId: 'wireguard',
+      softwareId: 'wireguard',
+      softwareName: 'WireGuard',
+      version: 'distro',
+      vpsId,
+      meta: { units: ['wg-quick@wg0'], uninstallable: true },
+      result: { version: 'distro' }
+    })
+    await services.uninstallService('svc-native')
+    const meta = JSON.parse(get<{ meta_json: string }>('SELECT meta_json FROM installations WHERE id = ?', ['svc-native'])!.meta_json) as { uninstalled?: boolean }
+    expect(meta.uninstalled).toBe(true)
+    const uploads = vi.mocked(uploadBuffer).mock.calls.map((c) => ({ p: String(c[1]), body: Buffer.isBuffer(c[2]) ? c[2].toString('utf8') : String(c[2]) }))
+    const scriptUpload = uploads.find((u) => u.p.endsWith('.sh'))
+    expect(scriptUpload, 'script de désinstallation envoyé').toBeDefined()
+    expect(scriptUpload!.body).toContain('/etc/wireguard/wg0.conf')
+    expect(scriptUpload!.body).toContain('wg-quick down wg0')
+    const bashCall = vi.mocked(execRaw).mock.calls.find((c) => String(c[1]).startsWith('bash '))
+    expect(bashCall).toBeDefined()
+    expect(String(bashCall![1])).toContain(scriptUpload!.p)
+    expect((await services.listServices()).some((s) => s.installationId === 'svc-native')).toBe(false)
+    await expect(services.uninstallService('svc-native')).rejects.toThrow(/déjà désinstallé/)
+  })
+
+  it('désinstalle Pterodactyl Panel sans supprimer la base ni les services partagés', async () => {
+    const vpsId = makeVps('VPS Pterodactyl', '203.0.113.43')
+    const accessParams = { access_mode: 'domain', domain: 'panel.example.com', ssl: 'true', ssl_email: 'admin@example.com' }
+    insertInstallation('svc-ptero', {
+      installerId: 'pterodactyl',
+      softwareId: 'pterodactyl',
+      softwareName: 'Pterodactyl Panel',
+      version: 'v1.15.3',
+      vpsId,
+      publicParams: accessParams,
+      params: { ...accessParams, admin_email: 'admin@example.com', admin_username: 'nxadmin', admin_password: 'AdminPass_2026', db_password: 'DbPass_2026' },
+      meta: { units: ['nginx', 'php8.3-fpm', 'mariadb', 'redis-server', 'pteroq'], uninstallable: true },
+      result: { url: 'https://panel.example.com', version: 'v1.15.3' }
+    })
+    await services.uninstallService('svc-ptero')
+    const meta = JSON.parse(get<{ meta_json: string }>('SELECT meta_json FROM installations WHERE id = ?', ['svc-ptero'])!.meta_json) as { uninstalled?: boolean }
+    expect(meta.uninstalled).toBe(true)
+    const uploads = vi.mocked(uploadBuffer).mock.calls.map((c) => ({ p: String(c[1]), body: Buffer.isBuffer(c[2]) ? c[2].toString('utf8') : String(c[2]) }))
+    const scripts = uploads.filter((u) => u.p.endsWith('.sh')).map((u) => u.body).join('\n')
+    expect(scripts).toContain('/etc/systemd/system/pteroq.service')
+    expect(scripts).toContain('/etc/cron.d/pterodactyl')
+    expect(scripts).toContain('/etc/nginx/sites-available/pterodactyl.conf')
+    expect(scripts).toContain('/var/www/pterodactyl')
+    expect(scripts).toContain('certbot delete --cert-name "$NX_DOMAIN" --non-interactive')
+    expect(scripts).not.toMatch(/DROP DATABASE|DROP USER|apt-get (remove|purge)|dnf remove/i)
+    expect((await services.listServices()).some((s) => s.installationId === 'svc-ptero')).toBe(false)
+  })
+
   it('refuse toute désinstallation sur une installation échouée ou simulée', async () => {
     const vpsId = makeVps('VPS Guard', '203.0.113.36')
-    const meta = { units: ['docker'], composeDir: '/opt/grafana', supportsUpdate: false, uninstallable: true }
+    const meta = { units: ['docker'], composeDir: '/opt/grafana', uninstallable: true }
     insertInstallation('svc-guard-failed', { installerId: 'grafana', softwareId: 'grafana', softwareName: 'Grafana', version: 'latest', vpsId, status: 'failed', meta })
     insertInstallation('svc-guard-sim', { installerId: 'grafana', softwareId: 'grafana', softwareName: 'Grafana', version: 'latest', vpsId, simulation: 1, meta })
     await expect(services.uninstallService('svc-guard-failed')).rejects.toThrow(/pas installé/)
@@ -327,7 +495,7 @@ describe('Services — état, actions et désinstallation', () => {
       softwareName: 'Redis',
       version: 'distro',
       vpsId,
-      meta: { units: ['redis-server'], supportsUpdate: false, uninstallable: false }
+      meta: { units: ['redis-server'], uninstallable: false }
     })
     const list = await services.checkServiceUpdates()
     const row = list.find((s) => s.installationId === 'svc-upd')!
@@ -346,7 +514,7 @@ describe('Services — état, actions et désinstallation', () => {
       softwareName: 'Grafana',
       version: '1.0.0',
       vpsId,
-      meta: { units: ['docker'], composeDir: '/opt/grafana', supportsUpdate: true, uninstallable: true },
+      meta: { units: ['docker'], composeDir: '/opt/grafana', uninstallable: true },
       result: { url: 'http://203.0.113.37:3000', version: '1.0.0' }
     })
     vi.mocked(getInstaller).mockImplementation((id: string) =>
@@ -373,5 +541,193 @@ describe('Services — état, actions et désinstallation', () => {
     const failed = (await services.checkServiceUpdates()).find((s) => s.installationId === 'svc-num')!
     expect(failed.updateError).toContain('503')
     expect(failed.updateAvailable).toBeFalsy()
+  })
+
+  it('met à jour un service natif versionné (Adminer), vérifie le service et enregistre la nouvelle version', async () => {
+    const vpsId = makeVps('VPS Update Native', '203.0.113.38')
+    const params = { access_mode: 'ip', port: '8080', web_user: 'dbadmin', web_password: 'WebPass_2026' }
+    insertInstallation('svc-adminer-upd', {
+      installerId: 'adminer',
+      softwareId: 'adminer',
+      softwareName: 'Adminer',
+      version: '6.2.0',
+      vpsId,
+      publicParams: { access_mode: 'ip', port: '8080', web_user: 'dbadmin' },
+      params,
+      meta: { units: ['nginx'], uninstallable: true },
+      result: { url: 'http://203.0.113.38:8080', adminUrl: 'http://203.0.113.38:8080', username: 'dbadmin', version: '6.2.0' }
+    })
+    vi.mocked(getInstaller).mockImplementation((id: string) =>
+      id === 'adminer'
+        ? {
+            ...registryState.real('adminer'),
+            getAvailableVersions: async () => [
+              { value: '6.3.3', label: 'Adminer 6.3.3' },
+              { value: '6.2.0', label: 'Adminer 6.2.0' }
+            ]
+          }
+        : registryState.real(id)
+    )
+    vi.mocked(execVps).mockImplementation(async (_vpsId: string, command: string) => {
+      if (command.includes('NGINX=')) return { code: 0, stdout: 'NGINX=active\nFPM=active\nUNAUTH=401\nFILE=ok\n', stderr: '' }
+      if (command.includes('systemctl is-active')) return { code: 0, stdout: 'active\n', stderr: '' }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+
+    const updated = await services.updateService('svc-adminer-upd')
+    expect(updated.installedVersion).toBe('6.3.3')
+    expect(updated.latestVersion).toBe('6.3.3')
+    expect(updated.updateAvailable).toBe(false)
+    expect(updated.updatedAt).toBeTruthy()
+    expect(updated.updatable).toBe(true)
+    expect(updated.updateKind).toBe('version')
+    const row = get<{ version: string; result_json: string; meta_json: string }>('SELECT version, result_json, meta_json FROM installations WHERE id = ?', ['svc-adminer-upd'])!
+    expect(row.version).toBe('6.3.3')
+    expect(JSON.parse(row.result_json).version).toBe('6.3.3')
+    expect(JSON.parse(row.meta_json).updatedAt).toBe(updated.updatedAt)
+    const uploads = vi.mocked(uploadBuffer).mock.calls.map((c) => ({ p: String(c[1]), body: Buffer.isBuffer(c[2]) ? c[2].toString('utf8') : String(c[2]) }))
+    const envUpload = uploads.find((u) => u.p.endsWith('.env'))
+    expect(envUpload?.body).toContain("export NX_VERSION='6.3.3'")
+    const scripts = uploads.filter((u) => u.p.endsWith('.sh')).map((u) => u.body).join('\n')
+    expect(scripts).toContain('adminer-${NX_VERSION}.php')
+    expect(scripts).not.toContain('htpasswd')
+  })
+
+  it('met à jour les images d’une pile Docker Compose sans toucher aux volumes', async () => {
+    const vpsId = makeVps('VPS Update Image', '203.0.113.39')
+    insertInstallation('svc-img-upd', {
+      installerId: 'grafana',
+      softwareId: 'grafana',
+      softwareName: 'Grafana',
+      version: 'latest',
+      vpsId,
+      meta: { units: ['docker'], composeDir: '/opt/grafana', uninstallable: true },
+      result: { url: 'http://203.0.113.39:3000', version: 'latest' }
+    })
+    const updated = await services.updateService('svc-img-upd')
+    expect(updated.status).toBe('running')
+    expect(updated.updatable).toBe(true)
+    expect(updated.updateKind).toBe('image')
+    expect(updated.updateAvailable).toBe(false)
+    expect(updated.updatedAt).toBeTruthy()
+    const uploads = vi.mocked(uploadBuffer).mock.calls.map((c) => ({ p: String(c[1]), body: Buffer.isBuffer(c[2]) ? c[2].toString('utf8') : String(c[2]) }))
+    const scripts = uploads.filter((u) => u.p.endsWith('.sh')).map((u) => u.body).join('\n')
+    expect(scripts).toContain("docker compose --project-directory '/opt/grafana' -f '/opt/grafana/docker-compose.yml' pull")
+    expect(scripts).toContain('up -d --remove-orphans')
+    expect(scripts).not.toContain('down -v')
+    expect(scripts).not.toContain('rm -rf')
+    const row = get<{ version: string; meta_json: string }>('SELECT version, meta_json FROM installations WHERE id = ?', ['svc-img-upd'])!
+    expect(row.version).toBe('latest')
+    const meta = JSON.parse(row.meta_json) as { updatedAt?: string }
+    expect(meta.updatedAt).toBe(updated.updatedAt)
+    expect((await services.listServices()).find((s) => s.installationId === 'svc-img-upd')?.updateKind).toBe('image')
+  })
+
+  it('refuse les mises à jour non prises en charge ou déjà à jour, et ne change rien si la vérification échoue', async () => {
+    const vpsId = makeVps('VPS Update Guards', '203.0.113.40')
+    insertInstallation('svc-upd-db', {
+      installerId: 'postgresql',
+      softwareId: 'postgresql',
+      softwareName: 'PostgreSQL',
+      version: 'distro',
+      vpsId,
+      meta: { units: ['postgresql'], uninstallable: false }
+    })
+    await expect(services.updateService('svc-upd-db')).rejects.toThrow(/pas prise en charge/)
+    await expect(services.updateService('svc-upd-inconnu')).rejects.toThrow(/introuvable/)
+    insertInstallation('svc-upd-excl', {
+      installerId: 'nextcloud',
+      softwareId: 'nextcloud',
+      softwareName: 'Nextcloud',
+      version: 'latest',
+      vpsId,
+      meta: { units: ['docker'], composeDir: '/opt/nextcloud', uninstallable: true }
+    })
+    expect((await services.listServices()).find((s) => s.installationId === 'svc-upd-excl')).toMatchObject({ updatable: false, updateKind: 'none' })
+    await expect(services.updateService('svc-upd-excl')).rejects.toThrow(/pas prise en charge/)
+    const params = { access_mode: 'ip', port: '8080', web_user: 'dbadmin', web_password: 'WebPass_2026' }
+    insertInstallation('svc-upd-current', {
+      installerId: 'adminer',
+      softwareId: 'adminer',
+      softwareName: 'Adminer',
+      version: '6.3.3',
+      vpsId,
+      publicParams: { access_mode: 'ip', port: '8080', web_user: 'dbadmin' },
+      params,
+      meta: { units: ['nginx'], uninstallable: true },
+      result: { version: '6.3.3' }
+    })
+    vi.mocked(getInstaller).mockImplementation((id: string) =>
+      id === 'adminer'
+        ? { ...registryState.real('adminer'), getAvailableVersions: async () => [{ value: '6.3.3', label: 'Adminer 6.3.3' }] }
+        : registryState.real(id)
+    )
+    await expect(services.updateService('svc-upd-current')).rejects.toThrow(/déjà à jour/)
+    expect(vi.mocked(uploadBuffer)).not.toHaveBeenCalled()
+    insertInstallation('svc-upd-failverify', {
+      installerId: 'adminer',
+      softwareId: 'adminer',
+      softwareName: 'Adminer',
+      version: '6.2.0',
+      vpsId,
+      publicParams: { access_mode: 'ip', port: '8080', web_user: 'dbadmin' },
+      params,
+      meta: { units: ['nginx'], uninstallable: true },
+      result: { version: '6.2.0' }
+    })
+    vi.mocked(getInstaller).mockImplementation((id: string) =>
+      id === 'adminer'
+        ? {
+            ...registryState.real('adminer'),
+            getAvailableVersions: async () => [{ value: '6.3.3', label: 'Adminer 6.3.3' }],
+            verifyInstallation: async () => ({ ok: false, checks: [{ label: 'Service nginx actif', status: 'error' as const, detail: 'inactive' }] })
+          }
+        : registryState.real(id)
+    )
+    await expect(services.updateService('svc-upd-failverify')).rejects.toThrow(/Vérification après mise à jour échouée.*Service nginx actif/)
+    const row = get<{ version: string; result_json: string }>('SELECT version, result_json FROM installations WHERE id = ?', ['svc-upd-failverify'])!
+    expect(row.version).toBe('6.2.0')
+    expect(JSON.parse(row.result_json).version).toBe('6.2.0')
+  })
+
+  it('verrouille un service pendant une mise à jour et libère le verrou à la fin', async () => {
+    const vpsId = makeVps('VPS Update Lock', '203.0.113.41')
+    const params = { access_mode: 'ip', port: '8080', web_user: 'dbadmin', web_password: 'WebPass_2026' }
+    insertInstallation('svc-upd-lock', {
+      installerId: 'adminer',
+      softwareId: 'adminer',
+      softwareName: 'Adminer',
+      version: '6.2.0',
+      vpsId,
+      publicParams: { access_mode: 'ip', port: '8080', web_user: 'dbadmin' },
+      params,
+      meta: { units: ['nginx'], uninstallable: true },
+      result: { version: '6.2.0' }
+    })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(getInstaller).mockImplementation((id: string) =>
+      id === 'adminer'
+        ? {
+            ...registryState.real('adminer'),
+            getAvailableVersions: async () => {
+              await gate
+              return [{ value: '6.3.3', label: 'Adminer 6.3.3' }]
+            },
+            verifyInstallation: async () => ({ ok: true, checks: [], version: '6.3.3' })
+          }
+        : registryState.real(id)
+    )
+    const pending = services.updateService('svc-upd-lock')
+    await expect(services.serviceAction('svc-upd-lock', 'restart')).rejects.toThrow(/déjà en cours/)
+    await expect(services.uninstallService('svc-upd-lock')).rejects.toThrow(/déjà en cours/)
+    await expect(services.updateService('svc-upd-lock')).rejects.toThrow(/déjà en cours/)
+    release()
+    const updated = await pending
+    expect(updated.installedVersion).toBe('6.3.3')
+    expect(updated.updateAvailable).toBe(false)
+    expect((await services.listServices()).find((s) => s.installationId === 'svc-upd-lock')?.installedVersion).toBe('6.3.3')
   })
 })

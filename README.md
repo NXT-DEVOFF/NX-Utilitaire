@@ -67,11 +67,10 @@ npm run brand        # régénère assets/logo.png et assets/banner.png depuis l
    reprenez ou annulez. Le résultat (URL, services, identifiants non secrets)
    est affiché à la fin. En cas d’échec d’une pile Docker Compose, la pile
    partielle (conteneurs, volumes, répertoire `/opt`) est supprimée automatiquement.
-4. **Services** : consultez l’état réel des services et vérifiez les mises à jour
-   disponibles.
-5. **Domaines** : vérifiez DNS, ports et certificats TLS.
+4. **Services** : consultez l’état réel des services, vérifiez les mises à jour disponibles et désinstallez les services pris en charge (piles Docker Compose et services systemd dédiés : Apache, Caddy, Nginx, Redis, Adminer, phpMyAdmin, WireGuard, Wings, Pterodactyl Panel). Les bases de données et Docker Engine restent en désinstallation manuelle.
+5. **Domaines** : vérifiez DNS, ports et certificats TLS ; configurez un jeton API Cloudflare à portées limitées dans **Paramètres** pour créer l’enregistrement A du VPS, générez la configuration Nginx et SSL d’un domaine, et renouvelez ses certificats.
 6. **Sauvegardes** : sauvegarde manuelle d’un VPS (archive + dump SQL), téléchargée
-   et vérifiée par SHA-256.
+   et vérifiée par SHA-256, ou sauvegarde planifiée (quotidienne ou toutes les N heures).
 7. **Paramètres** : langue, thème, notifications, mode simulation, concurrence SSH.
 
 ### Mode simulation
@@ -90,6 +89,7 @@ rien sur le serveur.
   validation en liste blanche puis variables d’environnement `NX_*` transmises
   dans un fichier `0600` supprimé après chaque étape.
 - Vérification de l’empreinte SSH de l’hôte (protection contre l’interception).
+- Jeton API Cloudflare à portées limitées (`Zone:Read`, `DNS:Edit`) chiffré par DPAPI, jamais renvoyé ni journalisé ; aucun identifiant de compte Cloudflare n’est demandé.
 - Aucune règle de pare-feu n’est désactivée automatiquement.
 
 Détails : [documentation/ARCHITECTURE.md](documentation/ARCHITECTURE.md).
@@ -101,7 +101,7 @@ Détails : [documentation/ARCHITECTURE.md](documentation/ARCHITECTURE.md).
 | Docker | Disponible | Dépôt officiel `get.docker.com` |
 | Docker Compose | Disponible | Plugin officiel |
 | MariaDB | Disponible | Paquet de la distribution |
-| MySQL | Disponible | Paquet `mysql-server` officiel Ubuntu 22.04 / 24.04 |
+| MySQL | Disponible | Paquet `mysql-server` Ubuntu ou dépôt officiel Oracle MySQL 8.4 LTS sur Debian |
 | PostgreSQL | Disponible | Paquets de la distribution ; rôle et base créés, écoute locale ou distante (scram-sha-256) |
 | Redis | Disponible | Paquet de la distribution |
 | Nginx | Disponible | Hôte virtuel + Let’s Encrypt facultatif |
@@ -122,7 +122,7 @@ Détails : [documentation/ARCHITECTURE.md](documentation/ARCHITECTURE.md).
 | Netdata | Disponible | Docker Compose officiel (`netdata/netdata:stable`) |
 | Beszel | Disponible | Hub Docker Compose officiel (`henrygd/beszel`) |
 | Nextcloud | Disponible | Pile officielle `nextcloud:apache` + MariaDB + Redis + cron |
-| Vaultwarden | Disponible | `vaultwarden/server`, écoute locale 127.0.0.1 (reverse proxy HTTPS requis) |
+| Vaultwarden | Disponible | `vaultwarden/server` : accès par sous-domaine avec Nginx et Let’s Encrypt facultatif, ou écoute locale 127.0.0.1 pour un reverse proxy HTTPS externe |
 | WireGuard | Disponible | `wireguard-tools`, interface wg0 via wg-quick, clé publique du client fournie |
 | Cloudflare Tunnel | Disponible | `cloudflare/cloudflared` avec jeton de tunnel (connexion sortante uniquement) |
 | Silo (stockage S3) | Disponible | `docker.io/pgsty/silo` : fork communautaire maintenu de MinIO (MinIO Community n’est plus distribué) |
@@ -131,10 +131,51 @@ Détails : [documentation/ARCHITECTURE.md](documentation/ARCHITECTURE.md).
 
 **Remplacement de MinIO par Silo :** le MinIO Community n’est plus distribué (dépôt GitHub archivé, images Docker retirées). Le catalogue propose à la place **Silo (stockage S3)**, fork communautaire maintenu par PGSTY qui conserve l’API S3, la console web et les variables `MINIO_*`.
 
-Les 30 entrées du catalogue disposent d’un module d’installation réel. Les fonctionnalités non
-développées restent affichées avec la mention « À venir » : mise à jour en un clic,
-désinstallation des services systemd, sauvegardes planifiées, configuration DNS Cloudflare
-automatique, renouvellement des certificats depuis l’application.
+Compatibilité des systèmes : les modules utilisent APT ou DNF avec systemd. Sont reconnues Ubuntu, Debian et leurs dérivés (Linux Mint, Pop!_OS, elementary OS, Zorin OS, LMDE), AlmaLinux, Rocky Linux, RHEL, CentOS, Oracle Linux et Fedora. Pterodactyl accepte Ubuntu 22.04 / 24.04 / 26.04 et Debian 11 à 13 (Debian 12+ pour la version 2.x) ; MySQL accepte Ubuntu 22.04 / 24.04 / 26.04 et Debian 11 à 13. Les distributions sans APT ni DNF (Arch Linux, Alpine, openSUSE, Kali…) ne sont pas prises en charge.
+
+Les 30 entrées du catalogue disposent d’un module d’installation réel. La mise à jour en un
+clic est disponible pour Adminer, phpMyAdmin, Wings et 12 piles Docker Compose ; les autres
+services restent mis à jour manuellement.
+
+## Fonctions avancées
+
+Ces fonctions sont disponibles dans l’application :
+
+- Intégration Cloudflare API (jeton à portées limitées uniquement, jamais d’identifiants de compte) — configurez le jeton dans **Paramètres**, puis créez ou mettez à jour l’enregistrement A du VPS depuis **Domaines** (bouton « DNS Cloudflare »).
+- Génération automatique des configurations Nginx et SSL — depuis chaque domaine (bouton « Nginx + SSL ») : proxy inverse vers un port local du VPS et certificat Let’s Encrypt facultatif.
+- Renouvellement des certificats depuis l’application — depuis chaque domaine (bouton « Renouveler le certificat ») avec Certbot, puis rechargement de Nginx.
+
+## Sauvegardes planifiées
+
+Depuis **Sauvegardes**, créez une planification pour un VPS : quotidienne à une heure choisie ou toutes les N heures (1 à 168 h), avec les mêmes éléments qu’une sauvegarde manuelle. L’application vérifie chaque minute les planifications dues tant qu’elle est ouverte (le poste doit rester allumé) et crée une sauvegarde normale : archive sur le VPS, téléchargeable et vérifiable par SHA-256. Chaque planification affiche la prochaine exécution, le dernier résultat et l’erreur éventuelle. Les sauvegardes automatiques ne sont pas téléchargées et aucun cron n’est installé sur le VPS. Aucune purge automatique n’est faite : supprimez les anciennes archives (bouton Supprimer) pour ne pas saturer le disque du VPS.
+
+## Mises à jour des services
+
+Depuis **Services**, le bouton « Vérifier les mises à jour » interroge les sources officielles
+(GitHub, phpMyAdmin) et signale les versions plus récentes des services dont la version est
+numérique.
+
+- **Adminer, phpMyAdmin, Pterodactyl Wings** : le bouton « Mettre à jour » télécharge la version
+officielle, la valide et la met en place sans toucher aux autres services. La configuration du
+nœud et les données des serveurs sont conservées pour Wings ; `config.inc.php` est conservé pour
+phpMyAdmin. Le service est vérifié après l’opération et la nouvelle version est enregistrée.
+- **Piles Docker Compose éligibles** (Uptime Kuma, Grafana, Prometheus, Portainer, Traefik,
+Watchtower, Netdata, Beszel, Vaultwarden, Cloudflare Tunnel, Gitea, Nginx Proxy Manager) : le
+bouton « Mettre à jour l’image » télécharge les dernières images officielles pour les étiquettes
+déjà présentes dans le fichier Compose, puis recrée les conteneurs. Les volumes, données et
+fichiers de configuration ne sont pas supprimés ; la mise à jour attend que tous les services de
+la pile soient actifs. Les étiquettes d’image ne sont pas modifiées (par exemple `traefik:v3.8`
+ou `uptime-kuma:1`) et la comparaison de version ne s’applique pas aux étiquettes mobiles : le
+bouton reste donc disponible à tout moment.
+- **Mise à jour manuelle** : Pterodactyl Panel, bases de données (MariaDB, MySQL, PostgreSQL),
+paquets système (Apache, Nginx, Redis, Caddy, WireGuard, Docker), ainsi que Nextcloud, GitLab,
+FeatherPanel et Silo (saut de version majeur risqué, fichier Compose téléchargé ou version
+épinglée). Pterodactyl Panel affiche un bouton « Mise à jour manuelle » si une version plus
+récente est détectée ; les services système sans version numérique (`distro`, `official`) se
+mettent à jour avec le gestionnaire de paquets du VPS.
+
+Les opérations sont journalisées dans le journal de l’installation correspondante et dans le
+journal d’audit.
 
 ## Structure du projet
 
@@ -164,9 +205,11 @@ VPS, SSH (mot de passe, clé, empreinte d’hôte, erreurs), versions officielle
 mises à jour, script de sauvegarde, moteur de déploiement (simulation complète,
 récupération au démarrage, annulation, reprise réelle en simulation, règles d’état),
 paramètres, domaines, sauvegardes (création, refus d’une réponse distante invalide,
-téléchargement avec contrôle SHA-256, vérification distante et locale, suppression)
-et gestion des services (état, actions, désinstallation d’une pile Docker, contrôle
-des mises à jour) avec SSH simulé.
+téléchargement avec contrôle SHA-256, vérification distante et locale, suppression,
+planifications : validation, calcul de la prochaine exécution, exécution des échéances,
+échec enregistré, exécution manuelle, nettoyage à la suppression du VPS)
+et gestion des services (état, actions, désinstallation d’une pile Docker et d’un service
+systemd natif, contrôle des mises à jour) avec SSH simulé.
 
 Tests de fumée de l’exécutable Windows empaqueté (facultatifs, profil temporaire,
 aucun VPS contacté) : `node scripts/smoke-ui.mjs` (tableau de bord + liste réelle
@@ -176,13 +219,13 @@ l’assistant d’installation). Ils nécessitent `release/win-unpacked` (issu d
 
 ## Vérifier sur un vrai VPS
 
-Les tests unitaires ne se connectent à aucun serveur. Trois tests d’intégration réels sont
-fournis : `tests/live-vps.test.ts`, `tests/live-vps-extra.test.ts` et
-`tests/live-vps-services.test.ts`. Ils sont ignorés
-par défaut. Ils utilisent le vrai code de l’application (SSH, SFTP, moteur de
+Les tests unitaires ne se connectent à aucun serveur. Quatre tests d’intégration réels sont
+fournis : `tests/live-vps.test.ts`, `tests/live-vps-extra.test.ts`,
+`tests/live-vps-services.test.ts` et `tests/live-pterodactyl-domain.test.ts`. Ils sont
+ignorés par défaut. Ils utilisent le vrai code de l’application (SSH, SFTP, moteur de
 déploiement, installateurs, services, sauvegardes) et installent réellement des
 logiciels sur le serveur cible. Utilisez un VPS de test Debian 12 avec un compte root
-par mot de passe et lancez les trois fichiers l’un après l’autre (pas en parallèle) :
+par mot de passe et lancez les trois premiers fichiers l’un après l’autre (pas en parallèle) :
 
 ```bash
 NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='mot-de-passe' \
@@ -195,15 +238,16 @@ NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='mot-de
 
 Le premier vérifie la connexion SSH, la détection du système, l’installation réelle de
 Docker, d’Uptime Kuma (Docker Compose, interface web, redémarrage, désinstallation), de
-Redis (dépôts Debian, systemd, arrêt et redémarrage), de MariaDB (base et utilisateur
-SQL créés) et de FeatherPanel en accès direct par IP (Compose officiel, attente de
-démarrage, désinstallation complète).
+Redis (dépôts Debian, systemd, arrêt, redémarrage et désinstallation), de MariaDB (base
+et utilisateur SQL créés) et de FeatherPanel en accès direct par IP (Compose officiel,
+attente de démarrage, désinstallation complète).
 
-Le second vérifie le refus de préflight de MySQL et de Pterodactyl sur Debian 12
-(distribution non prise en charge), l’installation réelle de Portainer CE (HTTPS 9443),
+Le second vérifie que le préflight réel de MySQL et de Pterodactyl accepte Debian 12,
+l’installation réelle de Portainer CE (HTTPS 9443),
 de Grafana (santé et connexion administrateur), de Prometheus, de Nginx Proxy Manager
 (compte administrateur créé au démarrage, API), de phpMyAdmin sans SSL (Nginx,
-PHP-FPM, authentification HTTP) et de Nginx, puis la désinstallation des piles Docker.
+PHP-FPM, authentification HTTP) et de Nginx, puis la désinstallation des piles Docker, de
+phpMyAdmin et de Nginx par le flux réel de l’application.
 Il crée aussi une vraie sauvegarde (configurations et dump SQL), la vérifie, la
 télécharge par SFTP avec contrôle SHA-256 et la supprime.
 
@@ -218,18 +262,44 @@ refus 401 sans identifiants), Watchtower (fork `nickfedor`, mode opt-in), Netdat
 NAT), Cloudflare Tunnel (refus d’un jeton invalide sans journaliser le jeton),
 Nextcloud (pile apache + MariaDB + Redis + cron, `installed: true`) et GitLab CE
 (page de connexion `/users/sign_in`, compte root initial, ports 8929/2424). Les piles Docker sont
-désinstallées par le flux réel de l’application ; PostgreSQL, Apache, Caddy,
-Adminer et WireGuard sont nettoyés par leurs commandes officielles.
+désinstallées par le flux réel de l’application ; Apache, Caddy, Adminer et WireGuard
+sont désinstallés par ce même flux ; PostgreSQL (base de données) reste en nettoyage manuel.
 
 Les piles Docker (Uptime Kuma, FeatherPanel, Portainer, Grafana, Prometheus, Nginx
 Proxy Manager, Traefik, Watchtower, Netdata, Beszel, Vaultwarden, Silo, Gitea,
-Nextcloud, GitLab) sont désinstallées à la fin, même en cas d’échec après leur
-installation ; Docker, Redis, MariaDB (avec la base de test `nx_test_db`), phpMyAdmin,
-Nginx et PHP-FPM restent installés sur le serveur de test.
+Nextcloud, GitLab), Redis, phpMyAdmin et Nginx sont désinstallés à la fin, même en cas
+d’échec après leur installation ; Docker, MariaDB (avec la base de test `nx_test_db`),
+PHP-FPM et PostgreSQL (base de données) restent installés sur le serveur de test.
+
+Le quatrième test, `tests/live-pterodactyl-domain.test.ts`, vérifie l’installation réelle
+de Pterodactyl en mode domaine + HTTPS sur une cible jetable Ubuntu 22.04 / 24.04 / 26.04 ou Debian 12 / 13. La
+cible doit avoir un accès SSH root par mot de passe, les ports 80 et 443 joignables
+depuis Internet et un domaine public qui pointe vers elle. Le test ne désinstalle pas
+Pterodactyl à la fin : utilisez une cible neuve ou réinstallez-la après le test (la
+désinstallation depuis Services retire le panel, le worker, le cron et le site Nginx,
+mais conserve MariaDB, Redis, PHP-FPM, Nginx et la base « panel »). Il contrôle le
+certificat Let’s Encrypt réel, l’accès HTTPS externe et le renouvellement automatique
+avec `certbot renew --dry-run`. Indiquez `NX_LIVE_DOMAIN` (sinon l’adresse IPv4 de la
+cible est utilisée via `sslip.io`, par exemple `203-0-113-10.sslip.io`) et éventuellement
+`NX_PTERO_VERSION` (`v2.0.0` par défaut, par exemple `v1.15.3`) :
+
+```bash
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='mot-de-passe' \
+  NX_LIVE_DOMAIN=ptero.example.com NX_PTERO_VERSION=v2.0.0 \
+  npx vitest run tests/live-pterodactyl-domain.test.ts
+```
+
+Let’s Encrypt limite à 5 certificats par semaine pour un même nom exact : avec le domaine
+`sslip.io` par défaut, réutilisez la cible ou indiquez un autre `NX_LIVE_DOMAIN` si le
+test est relancé plusieurs fois. Certbot ajoute un délai aléatoire pouvant atteindre
+8 minutes en mode non interactif : le test peut durer jusqu’à 12 minutes environ. Il
+vérifie aussi que la minuterie `certbot.timer` est activée et active ; la cible doit donc
+être un vrai système Linux (les services systemd doivent pouvoir démarrer, sans
+`policy-rc.d` bloquant).
 
 Pour valider une installation réelle à la main :
 
-1. Utilisez un VPS de test Ubuntu 22.04 ou 24.04 avec un accès SSH.
+1. Utilisez un VPS de test Ubuntu 22.04 / 24.04 / 26.04 ou Debian 12 / 13 avec un accès SSH.
 2. Ajoutez-le dans l’application, testez la connexion.
 3. Installez d’abord Docker, puis par exemple Nginx Proxy Manager ou Pterodactyl.
 4. Vérifiez l’URL finale et les services indiqués dans le résultat.

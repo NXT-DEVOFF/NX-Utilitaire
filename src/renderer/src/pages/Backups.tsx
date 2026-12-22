@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Archive, CalendarClock, CheckCircle2, Download, FolderOpen, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
+import { Archive, CheckCircle2, Download, FolderOpen, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, Modal, PageHeader, Spinner } from '../components/ui'
+import { BackupSchedules } from '../components/BackupSchedules'
 import { useToast } from '../lib/toast'
 import { cn, copyText, errText, formatBytes, formatDate } from '../lib/utils'
 import { validateLabel } from '@shared/validators'
@@ -34,6 +35,7 @@ export function BackupsPage(): JSX.Element {
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState<Record<string, string>>({})
   const [deleting, setDeleting] = useState<Backup | null>(null)
+  const [schedulesRefreshKey, setSchedulesRefreshKey] = useState(0)
 
   const load = useCallback(async () => {
     try {
@@ -52,6 +54,16 @@ export function BackupsPage(): JSX.Element {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // A scheduled backup running in the background emits an activity event: refresh both lists.
+  useEffect(() => {
+    return window.nx.events.on((event) => {
+      if (event.type === 'activity') {
+        void load()
+        setSchedulesRefreshKey((k) => k + 1)
+      }
+    })
+  }, [load])
 
   const toggleInclude = (key: string): void => {
     setIncludes((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
@@ -145,7 +157,14 @@ export function BackupsPage(): JSX.Element {
             <Button variant="secondary" icon={<FolderOpen size={15} />} onClick={() => void window.nx.settings.openDirectory('backups').catch((e) => toast.error('Ouverture impossible', errText(e)))}>
               Dossier local
             </Button>
-            <Button variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void load()}>
+            <Button
+              variant="secondary"
+              icon={<RefreshCw size={15} />}
+              onClick={() => {
+                void load()
+                setSchedulesRefreshKey((k) => k + 1)
+              }}
+            >
               Rafraîchir
             </Button>
             <Button icon={<Plus size={16} />} onClick={() => { setFormError(''); setOpen(true) }} disabled={vpsList.length === 0}>
@@ -161,7 +180,7 @@ export function BackupsPage(): JSX.Element {
         <EmptyState
           icon={<Archive size={22} />}
           title="Aucune sauvegarde"
-          description="Créez une première sauvegarde manuelle d’un VPS : configurations système, sites, services Docker, volumes et bases de données. Les sauvegardes planifiées sont à venir."
+          description="Créez une première sauvegarde manuelle d’un VPS ou une planification automatique : configurations système, sites, services Docker, volumes et bases de données."
           action={
             <Button icon={<Plus size={16} />} onClick={() => setOpen(true)} disabled={vpsList.length === 0}>
               Nouvelle sauvegarde
@@ -236,37 +255,27 @@ export function BackupsPage(): JSX.Element {
         </Card>
       )}
 
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        <Card className="p-5">
-          <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
-              <CheckCircle2 size={18} />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Comment ça marche</h2>
-              <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-ink-muted">
-                <li>• L’archive <span className="font-mono">.tar.gz</span> est créée sur le VPS dans <span className="font-mono">/var/backups/nx-utilitaire</span> (connexion chiffrée SSH, droits root via sudo).</li>
-                <li>• Le dump des bases utilise <span className="font-mono">mariadb-dump</span> / <span className="font-mono">mysqldump</span> avec <span className="font-mono">--single-transaction</span>.</li>
-                <li>• Le téléchargement copie l’archive dans votre répertoire local et vérifie son empreinte SHA-256.</li>
-                <li>• « Vérifier » recalcule l’empreinte sur le VPS et sur la copie locale si elle existe.</li>
-              </ul>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-5">
-          <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel text-ink-muted">
-              <CalendarClock size={18} />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Sauvegardes planifiées — À venir</h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-                La planification automatique (cron local) et la sauvegarde préalable automatique avant mise à jour ne sont pas encore disponibles. En attendant, créez vos sauvegardes manuellement avant toute opération importante.
-              </p>
-            </div>
-          </div>
-        </Card>
+      <div className="mt-5">
+        <BackupSchedules vpsList={vpsList} presets={PRESETS} refreshKey={schedulesRefreshKey} onBackupCreated={() => void load()} />
       </div>
+
+      <Card className="mt-5 p-5">
+        <div className="flex items-start gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+            <CheckCircle2 size={18} />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Comment ça marche</h2>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-ink-muted">
+              <li>• L’archive <span className="font-mono">.tar.gz</span> est créée sur le VPS dans <span className="font-mono">/var/backups/nx-utilitaire</span> (connexion chiffrée SSH, droits root via sudo).</li>
+              <li>• Le dump des bases utilise <span className="font-mono">mariadb-dump</span> / <span className="font-mono">mysqldump</span> avec <span className="font-mono">--single-transaction</span>.</li>
+              <li>• Le téléchargement copie l’archive dans votre répertoire local et vérifie son empreinte SHA-256.</li>
+              <li>• « Vérifier » recalcule l’empreinte sur le VPS et sur la copie locale si elle existe.</li>
+              <li>• Les sauvegardes planifiées sont lancées par l’application (vérification chaque minute) tant qu’elle est ouverte ; le résultat et la prochaine date s’affichent dans la planification.</li>
+            </ul>
+          </div>
+        </div>
+      </Card>
 
       <Modal
         open={open}

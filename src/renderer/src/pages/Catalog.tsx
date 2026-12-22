@@ -52,11 +52,12 @@ function WizardField({
   onSuggestion?: (v: string) => void
 }): JSX.Element {
   if (field.key === ACCESS_MODE_KEY) {
+    const choices = field.options?.length ? field.options.map((o) => ({ ...o, description: o.description ?? '' })) : ACCESS_MODE_CHOICES
     return (
       <div className="sm:col-span-2">
         <p className="label-base">{field.label}</p>
         <div className="grid gap-2.5 sm:grid-cols-2">
-          {ACCESS_MODE_CHOICES.map((choice) => {
+          {choices.map((choice) => {
             const selected = value === choice.value
             return (
               <button
@@ -433,7 +434,7 @@ function InstallWizard({
   )
 
   const summaryValue = (f: ParamField, value: string): string => {
-    if (f.key === ACCESS_MODE_KEY) return ACCESS_MODE_CHOICES.find((c) => c.value === value)?.label ?? value
+    if (f.key === ACCESS_MODE_KEY) return f.options?.find((o) => o.value === value)?.label ?? ACCESS_MODE_CHOICES.find((c) => c.value === value)?.label ?? value
     if (f.secret || f.type === 'password') return secretMask(value)
     if (f.type === 'checkbox') return value === 'true' ? 'Oui' : 'Non'
     return value || '—'
@@ -637,7 +638,7 @@ function InstallWizard({
               {hasAccessChoice && accessModeValue === 'ip' ? (
                 <p className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-panel/40 px-3.5 py-2.5 text-[11px] leading-relaxed text-ink-muted">
                   <Server size={14} className="mt-0.5 shrink-0 text-accent-soft" />
-                  Accès par adresse IP : le service sera joignable directement sur l’adresse IP du VPS et le port configuré. Aucun domaine ni certificat n’est nécessaire.
+                  {fields.find((f) => f.key === ACCESS_MODE_KEY)?.ipAccessNotice ?? 'Accès par adresse IP : le service sera joignable directement sur l’adresse IP du VPS et le port configuré. Aucun domaine ni certificat n’est nécessaire.'}
                 </p>
               ) : null}
             </div>

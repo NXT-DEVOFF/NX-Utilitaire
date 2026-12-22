@@ -150,7 +150,6 @@ echo "Netdata opérationnel sur le port $NX_PORT."
       meta: {
         units: accessUnits(access, ['docker']),
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url,

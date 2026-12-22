@@ -56,7 +56,7 @@ export function removeDomain(id: string): void {
   audit('domain.delete', `Domaine ${row.name} supprimé`)
 }
 
-async function expectedIpForVps(vpsId: string): Promise<string> {
+export async function expectedIpForVps(vpsId: string): Promise<string> {
   const vps = getVps(vpsId)
   if (vps.info?.publicIp) return vps.info.publicIp
   if (RE_IPV4.test(vps.host)) return vps.host

@@ -1,6 +1,6 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
-import { accessHostPorts, certbotStep, check, collectHost, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessHostPorts, certbotDeleteStep, certbotStep, check, collectHost, evaluateHost, makePreflight } from '../../src/main/deployment/installerKit'
 import { githubReleases } from '../../src/main/updates/versionService'
 import {
   accessModeField,
@@ -74,7 +74,7 @@ export const adminerInstaller: InstallerModule = {
     const { freePorts, reusableNginxPorts } = accessHostPorts(access, access.mode === 'domain' || portErr ? [] : [port])
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
-      versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
+      minVersions: { ubuntu: '22.04', debian: '12' },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 512,
       minDiskGb: 2,
@@ -211,8 +211,7 @@ echo "Adminer répond (HTTP 200 après authentification, 401 sans identifiants).
       steps,
       meta: {
         units: ['nginx'],
-        supportsUpdate: false,
-        uninstallable: false,
+        uninstallable: true,
         result: {
           url,
           adminUrl: url,
@@ -275,5 +274,51 @@ echo "Adminer répond (HTTP 200 après authentification, 401 sans identifiants).
       version: verify?.version ?? ctx.version,
       notes: ['Connectez-vous d’abord avec l’authentification HTTP, puis sur la page Adminer avec un compte SQL autorisé.']
     }
+  },
+
+  async update(ctx: InstallerContext): Promise<PlanStep[]> {
+    const version = ctx.version
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Version Adminer invalide.')
+    return [
+      {
+        id: 'update',
+        title: `Mise à jour d’Adminer vers ${version}`,
+        description: 'Télécharge le fichier PHP officiel, le valide puis remplace uniquement /usr/share/adminer/index.php. L’authentification HTTP et Nginx ne changent pas.',
+        env: { NX_VERSION: version },
+        script: `mkdir -p /usr/share/adminer
+TMP=$(mktemp /tmp/nx-adminer-update.XXXXXX.php)
+if ! curl -fsSL -o "$TMP" "https://github.com/vrana/adminer/releases/download/v\${NX_VERSION}/adminer-\${NX_VERSION}.php" || ! test -s "$TMP" || ! php -l "$TMP" >/dev/null; then
+  rm -f "$TMP"
+  echo "Téléchargement ou validation d’Adminer échoué." >&2
+  exit 1
+fi
+install -m 644 -o www-data -g www-data "$TMP" /usr/share/adminer/index.php
+rm -f "$TMP"
+echo "Adminer \${NX_VERSION} installé."
+`,
+        verify: 'test -s /usr/share/adminer/index.php && php -l /usr/share/adminer/index.php >/dev/null && echo "Fichier Adminer valide"'
+      }
+    ]
+  },
+
+  async uninstall(ctx: InstallerContext) {
+    const access = resolveAccess(ctx.params, 'ip')
+    const steps: PlanStep[] = [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation d’Adminer',
+        description: 'Retire le site, l’authentification HTTP et le fichier Adminer. Nginx et PHP ne sont pas supprimés.',
+        script: `rm -f /etc/nginx/sites-enabled/nx-adminer.conf /etc/nginx/sites-available/nx-adminer.conf /etc/nginx/.htpasswd-adminer
+rm -rf /usr/share/adminer
+if command -v nginx >/dev/null 2>&1; then
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+fi
+echo "Adminer désinstallé (Nginx et PHP sont conservés)."
+`,
+        verify: 'test ! -e /usr/share/adminer/index.php && test ! -e /etc/nginx/sites-available/nx-adminer.conf && echo "Adminer retiré"'
+      }
+    ]
+    if (access.ssl) steps.push({ ...certbotDeleteStep(), env: { NX_DOMAIN: access.domain } })
+    return steps
   }
 }

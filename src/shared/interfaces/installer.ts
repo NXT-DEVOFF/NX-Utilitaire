@@ -59,7 +59,8 @@ export interface InstallerModule {
   verifyInstallation(ctx: InstallerContext): Promise<VerifyResult>
   getStatus?(ctx: InstallerContext): Promise<VerifyResult>
   getResultSummary(ctx: InstallerContext, verify?: VerifyResult): InstallerResultSummary
-  update?(ctx: InstallerContext): Promise<void>
+  /** Steps to update the installed service to ctx.version, preserving data and configuration. */
+  update?(ctx: InstallerContext): Promise<PlanStep[]>
   uninstall?(ctx: InstallerContext): Promise<PlanStep[]>
   rollback?(ctx: InstallerContext): Promise<void>
 }

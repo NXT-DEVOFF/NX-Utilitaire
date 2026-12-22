@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react'
-import { Bell, Cpu, FolderOpen, Globe, HardDrive, Info, KeyRound, Languages, Palette, RefreshCw, Save, ShieldCheck, Sparkles, TerminalSquare } from 'lucide-react'
+import { Bell, Cpu, FolderOpen, Globe, HardDrive, Info, KeyRound, Languages, Palette, RefreshCw, Save, ShieldCheck, Sparkles, TerminalSquare, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, Field, Input, PageHeader, Select, Spinner, Toggle } from '../components/ui'
 import { Logo } from '../components/Logo'
 import { useToast } from '../lib/toast'
-import { errText } from '../lib/utils'
+import { errText, formatDate } from '../lib/utils'
 import type { PageProps } from '../lib/nav'
-import type { Settings } from '@shared/types'
+import type { CloudflareStatus, Settings } from '@shared/types'
 
 export function SettingsPage({ settings, appInfo, onSettingsChange }: PageProps): JSX.Element {
   const toast = useToast()
@@ -13,6 +13,9 @@ export function SettingsPage({ settings, appInfo, onSettingsChange }: PageProps)
   const [sshTimeout, setSshTimeout] = useState('30')
   const [savingConn, setSavingConn] = useState(false)
   const [busy, setBusy] = useState('')
+  const [cfStatus, setCfStatus] = useState<CloudflareStatus | null>(null)
+  const [cfToken, setCfToken] = useState('')
+  const [cfBusy, setCfBusy] = useState('')
 
   useEffect(() => {
     if (settings) {
@@ -20,6 +23,10 @@ export function SettingsPage({ settings, appInfo, onSettingsChange }: PageProps)
       setSshTimeout(String(settings.sshTimeoutSec))
     }
   }, [settings])
+
+  useEffect(() => {
+    window.nx.cloudflare.status().then(setCfStatus).catch(() => undefined)
+  }, [])
 
   if (!settings) {
     return (
@@ -67,6 +74,38 @@ export function SettingsPage({ settings, appInfo, onSettingsChange }: PageProps)
       toast.error('Choix du répertoire impossible', errText(err))
     } finally {
       setBusy('')
+    }
+  }
+
+  const saveCloudflare = async (): Promise<void> => {
+    const token = cfToken.trim()
+    if (!token) {
+      toast.error('Jeton requis', 'Collez un jeton API Cloudflare à portées limitées.')
+      return
+    }
+    setCfBusy('save')
+    try {
+      const status = await window.nx.cloudflare.saveToken(token)
+      setCfStatus(status)
+      setCfToken('')
+      toast.success('Cloudflare connecté', 'Jeton vérifié et chiffré. Portées recommandées : Zone:Read et DNS:Edit.')
+    } catch (err) {
+      toast.error('Connexion Cloudflare impossible', errText(err))
+    } finally {
+      setCfBusy('')
+    }
+  }
+
+  const removeCloudflare = async (): Promise<void> => {
+    setCfBusy('remove')
+    try {
+      const status = await window.nx.cloudflare.removeToken()
+      setCfStatus(status)
+      toast.success('Jeton Cloudflare supprimé')
+    } catch (err) {
+      toast.error('Suppression impossible', errText(err))
+    } finally {
+      setCfBusy('')
     }
   }
 
@@ -204,8 +243,39 @@ export function SettingsPage({ settings, appInfo, onSettingsChange }: PageProps)
               <p className="mt-0.5 text-ink-muted">Chaque VPS possède sa propre fiche d’accès (page VPS → Modifier) pour remplacer un mot de passe, une clé privée ou le mot de passe sudo. Les secrets ne sont jamais renvoyés vers l’interface.</p>
             </div>
             <div className="rounded-xl border border-line bg-panel/40 p-3.5">
-              <p className="flex items-center gap-1.5 font-semibold text-ink-soft"><Globe size={13} /> Cloudflare API</p>
-              <p className="mt-0.5 text-ink-muted">L’intégration Cloudflare (jeton API à portées limitées) est à venir. NX-UTILITAIRE ne demande jamais vos identifiants de compte Cloudflare.</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 font-semibold text-ink-soft"><Globe size={13} /> Cloudflare API</p>
+                <Badge tone={cfStatus?.verified ? 'green' : cfStatus?.configured ? 'amber' : 'gray'} dot>
+                  {cfStatus?.verified ? 'Jeton vérifié' : cfStatus?.configured ? 'À vérifier' : 'Non configuré'}
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-ink-muted">Jeton API à portées limitées uniquement (<span className="font-mono">Zone:Read</span>, <span className="font-mono">DNS:Edit</span>). NX-UTILITAIRE ne demande jamais l’e-mail, le mot de passe ni la clé globale du compte Cloudflare.</p>
+              {cfStatus?.configured ? (
+                <p className="mt-1 text-[11px] text-ink-muted">
+                  Jeton chiffré enregistré{cfStatus.verifiedAt ? ` · vérifié le ${formatDate(cfStatus.verifiedAt)}` : ''}. Le jeton n’est jamais réaffiché.
+                </p>
+              ) : null}
+              {cfStatus?.message && !cfStatus?.verified ? <p className="mt-1 text-[11px] text-amber-200">{cfStatus.message}</p> : null}
+              <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  value={cfToken}
+                  onChange={(e) => setCfToken(e.target.value)}
+                  placeholder={cfStatus?.configured ? 'Nouveau jeton pour remplacer l’actuel' : 'Coller le jeton API Cloudflare'}
+                  className="font-mono text-xs"
+                />
+                <div className="flex gap-2">
+                  <Button size="sm" loading={cfBusy === 'save'} disabled={!cfToken.trim()} onClick={() => void saveCloudflare()}>
+                    Enregistrer et vérifier
+                  </Button>
+                  {cfStatus?.configured ? (
+                    <Button size="sm" variant="danger" icon={<Trash2 size={13} />} loading={cfBusy === 'remove'} onClick={() => void removeCloudflare()}>
+                      Retirer
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
             </div>
           </div>
         </Card>

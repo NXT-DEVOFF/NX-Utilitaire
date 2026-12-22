@@ -1,6 +1,6 @@
 import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '../../src/shared/interfaces/installer'
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
-import { accessHostPorts, certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
+import { accessHostPorts, certbotDeleteStep, certbotStep, check, collectHost, evaluateHost, httpCodeSnippet, makePreflight } from '../../src/main/deployment/installerKit'
 import { githubReleases } from '../../src/main/updates/versionService'
 import { accessModeField, accessUrl, domainField, resolveAccess, sslEmailField, sslField } from '../../src/shared/access'
 import { validateAppPassword, validateEmail, validateHost, validateSqlPassword, validateUnixUser } from '../../src/shared/validators'
@@ -19,6 +19,10 @@ const fields: ParamField[] = [
 ]
 
 const NAME_RE = /^[\p{L} '’-]{1,50}$/u
+const PANEL_DIR = '/var/www/pterodactyl'
+const PANEL_UNIT = '/etc/systemd/system/pteroq.service'
+const PANEL_CRON = '/etc/cron.d/pterodactyl'
+const PANEL_NGINX = '/etc/nginx/sites-available/pterodactyl.conf'
 
 function validAdminName(value: string | undefined): boolean {
   const v = (value ?? '').trim()
@@ -30,37 +34,54 @@ export function buildPanelSteps(version: string, ssl: boolean, panelUrl: string,
     {
       id: 'system',
       title: 'Installation des dépendances, de PHP 8.3 et de Composer',
-      description: 'Dépôts Ubuntu, PPA Ondřej PHP (si nécessaire), installeur Composer vérifié par signature',
-      script: `apt-get update -y
-apt-get install -y software-properties-common curl apt-transport-https ca-certificates gnupg git unzip tar
+      description: 'PHP 8.3 depuis les dépôts de la distribution ou le dépôt Sury (Debian, Ubuntu 22.04/26.04), installeur Composer vérifié par signature',
+      script: `export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl apt-transport-https ca-certificates gnupg git unzip tar lsb-release cron
 . /etc/os-release
-if [ "$VERSION_ID" != "24.04" ]; then
-  LC_ALL=C.UTF-8 add-apt-repository -y ppa:ondrej/php
+BASE_CODENAME="\${VERSION_CODENAME:-}"
+case " \${ID_LIKE:-} " in
+  *" ubuntu "*) BASE_CODENAME="\${UBUNTU_CODENAME:-\${VERSION_CODENAME:-}}" ;;
+  *" debian "*) BASE_CODENAME="\${DEBIAN_CODENAME:-\${VERSION_CODENAME:-}}" ;;
+esac
+if [ -z "$BASE_CODENAME" ]; then BASE_CODENAME=$(lsb_release -sc); fi
+if ! apt-cache show php8.3-cli >/dev/null 2>&1; then
+  install -d -m 0755 /etc/apt/keyrings
+  curl -fsSL https://packages.sury.org/php/apt.gpg | gpg --dearmor --yes -o /etc/apt/keyrings/sury-php.gpg
+  chmod a+r /etc/apt/keyrings/sury-php.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/sury-php.gpg] https://packages.sury.org/php/ $BASE_CODENAME main" > /etc/apt/sources.list.d/sury-php.list
   apt-get update -y
 fi
 apt-get install -y php8.3-cli php8.3-gd php8.3-mysql php8.3-mbstring php8.3-bcmath php8.3-xml php8.3-curl php8.3-zip php8.3-intl php8.3-sqlite3 php8.3-fpm php8.3-opcache php8.3-redis
+if command -v update-alternatives >/dev/null 2>&1; then
+  update-alternatives --set php /usr/bin/php8.3 >/dev/null 2>&1 || true
+fi
+if ! command -v php >/dev/null 2>&1; then
+  ln -sf /usr/bin/php8.3 /usr/local/bin/php
+fi
+hash -r
 if ! command -v composer >/dev/null 2>&1; then
   EXPECTED=$(curl -fsSL https://composer.github.io/installer.sig)
   curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php
-  ACTUAL=$(php -r "echo hash_file('sha384', '/tmp/composer-setup.php');")
+  ACTUAL=$(php8.3 -r "echo hash_file('sha384', '/tmp/composer-setup.php');")
   if [ "$EXPECTED" != "$ACTUAL" ]; then
     echo "Signature du programme d'installation Composer invalide." >&2
     rm -f /tmp/composer-setup.php
     exit 1
   fi
-  php /tmp/composer-setup.php --quiet --install-dir=/usr/local/bin --filename=composer
+  php8.3 /tmp/composer-setup.php --quiet --install-dir=/usr/local/bin --filename=composer
   rm -f /tmp/composer-setup.php
 fi
-systemctl enable --now php8.3-fpm
+systemctl enable --now php8.3-fpm cron
 php -v | sed -n '1p'
 composer --version
 `,
-      verify: 'php -v | sed -n "1p" && composer --version && systemctl is-active --quiet php8.3-fpm'
+      verify: 'php -v | sed -n "1p" && composer --version && systemctl is-active --quiet php8.3-fpm && systemctl is-active --quiet cron'
     },
     {
       id: 'database',
       title: 'Installation de MariaDB et Redis, création de la base',
-      script: `apt-get install -y mariadb-server redis-server
+      script: `apt-get install -y mariadb-server mariadb-client redis-server
 systemctl enable --now mariadb redis-server
 mariadb <<NXSQL
 CREATE DATABASE IF NOT EXISTS panel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -88,27 +109,27 @@ nginx -t
       id: 'download',
       title: 'Téléchargement de Pterodactyl depuis la source officielle',
       description: 'Release GitHub officielle pterodactyl/panel',
-      script: `mkdir -p /var/www/pterodactyl
-find /var/www/pterodactyl -mindepth 1 -maxdepth 1 ! -name '.env' -exec rm -rf {} +
+      script: `mkdir -p ${PANEL_DIR}
+find ${PANEL_DIR} -mindepth 1 -maxdepth 1 ! -name '.env' -exec rm -rf {} +
 curl -fsSL -o /tmp/panel.tar.gz "https://github.com/pterodactyl/panel/releases/download/${version}/panel.tar.gz"
-tar -xzf /tmp/panel.tar.gz -C /var/www/pterodactyl
+tar -xzf /tmp/panel.tar.gz -C ${PANEL_DIR}
 rm -f /tmp/panel.tar.gz
-test -f /var/www/pterodactyl/artisan
+test -f ${PANEL_DIR}/artisan
 echo "Pterodactyl ${version} extrait."
 `
     },
     {
       id: 'composer',
       title: 'Installation des dépendances Composer',
-      script: `cd /var/www/pterodactyl
+      script: `cd ${PANEL_DIR}
 COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --optimize-autoloader --no-interaction
 `,
-      verify: 'test -f /var/www/pterodactyl/vendor/autoload.php && echo "Dépendances Composer installées"'
+      verify: `test -f ${PANEL_DIR}/vendor/autoload.php && echo "Dépendances Composer installées"`
     },
     {
       id: 'configure',
       title: 'Configuration de Pterodactyl (environnement, base de données, Redis)',
-      script: `cd /var/www/pterodactyl
+      script: `cd ${PANEL_DIR}
 [ -f .env ] || cp .env.example .env
 set_env() {
   key="$1"; value="$2"
@@ -137,23 +158,23 @@ set_env CACHE_STORE file
 set_env SESSION_DRIVER file
 set_env QUEUE_CONNECTION redis
 set_env HASHIDS_SALT "$(openssl rand -hex 16)"
-chown -R www-data:www-data /var/www/pterodactyl
-chmod -R 775 /var/www/pterodactyl/storage /var/www/pterodactyl/bootstrap/cache
-chmod 640 /var/www/pterodactyl/.env
-sudo -u www-data php artisan key:generate --force
-sudo -u www-data php artisan migrate --seed --force
-sudo -u www-data php artisan --version
+chown -R www-data:www-data ${PANEL_DIR}
+chmod -R 775 ${PANEL_DIR}/storage ${PANEL_DIR}/bootstrap/cache
+chmod 640 ${PANEL_DIR}/.env
+runuser -u www-data -- php8.3 artisan key:generate --force
+runuser -u www-data -- php8.3 artisan migrate --seed --force
+runuser -u www-data -- php8.3 artisan --version
 `,
               env: { NX_PANEL_URL: panelUrl },
-        verify: 'cd /var/www/pterodactyl && grep -q "^APP_KEY=base64:" .env && echo "Clé applicative générée"'
+        verify: `cd ${PANEL_DIR} && grep -q "^APP_KEY=base64:" .env && echo "Clé applicative générée"`
       },
     {
       id: 'admin',
       title: 'Création du compte administrateur',
-      script: `cd /var/www/pterodactyl
+      script: `cd ${PANEL_DIR}
 EXISTS=$(mariadb -N -B -e "SELECT COUNT(*) FROM panel.users WHERE email='$NX_ADMIN_EMAIL';")
 if [ "$EXISTS" = "0" ]; then
-  sudo -u www-data php artisan p:user:make --email="$NX_ADMIN_EMAIL" --username="$NX_ADMIN_USERNAME" --name-first="$NX_ADMIN_FIRST_NAME" --name-last="$NX_ADMIN_LAST_NAME" --password="$NX_ADMIN_PASSWORD" --admin=1
+  runuser -u www-data -- php8.3 artisan p:user:make --email="$NX_ADMIN_EMAIL" --username="$NX_ADMIN_USERNAME" --name-first="$NX_ADMIN_FIRST_NAME" --name-last="$NX_ADMIN_LAST_NAME" --password="$NX_ADMIN_PASSWORD" --admin=1
   echo "Compte administrateur créé."
 else
   echo "Le compte administrateur existe déjà : création ignorée."
@@ -164,11 +185,11 @@ fi
     {
       id: 'cron_queue',
       title: 'Configuration des tâches Cron et du worker de files d’attente',
-      script: `cat > /etc/cron.d/pterodactyl <<'NXCRON'
-* * * * * www-data /usr/bin/php /var/www/pterodactyl/artisan schedule:run >> /dev/null 2>&1
+      script: `cat > ${PANEL_CRON} <<'NXCRON'
+* * * * * www-data /usr/bin/php8.3 ${PANEL_DIR}/artisan schedule:run >> /dev/null 2>&1
 NXCRON
-chmod 644 /etc/cron.d/pterodactyl
-cat > /etc/systemd/system/pteroq.service <<'NXUNIT'
+chmod 644 ${PANEL_CRON}
+cat > ${PANEL_UNIT} <<'NXUNIT'
 [Unit]
 Description=Pterodactyl Queue Worker
 After=redis-server.service mariadb.service
@@ -177,7 +198,7 @@ After=redis-server.service mariadb.service
 User=www-data
 Group=www-data
 Restart=always
-ExecStart=/usr/bin/php /var/www/pterodactyl/artisan queue:work --queue=high,standard,low --sleep=3 --tries=3
+ExecStart=/usr/bin/php8.3 ${PANEL_DIR}/artisan queue:work --queue=high,standard,low --sleep=3 --tries=3
 StartLimitInterval=180
 StartLimitBurst=30
 RestartSec=5s
@@ -188,19 +209,19 @@ NXUNIT
 systemctl daemon-reload
 systemctl enable --now pteroq.service
 `,
-      verify: 'systemctl is-active --quiet pteroq.service && test -f /etc/cron.d/pterodactyl && echo "Worker et cron actifs"'
+      verify: `systemctl is-active --quiet pteroq.service && test -f ${PANEL_CRON} && echo "Worker et cron actifs"`
     },
     {
       id: 'nginx_config',
       title: 'Configuration de Nginx pour le panel (domaine ou adresse IP)',
       env: { NX_SERVER_NAME: serverName },
-      script: `cat > /etc/nginx/sites-available/pterodactyl.conf <<NXNGINX
+      script: `cat > ${PANEL_NGINX} <<NXNGINX
 server {
     listen 80;
     listen [::]:80;
     server_name \${NX_SERVER_NAME};
 
-    root /var/www/pterodactyl/public;
+    root ${PANEL_DIR}/public;
     index index.php;
     charset utf-8;
 
@@ -239,7 +260,7 @@ server {
     }
 }
 NXNGINX
-ln -sf /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/sites-enabled/pterodactyl.conf
+ln -sf ${PANEL_NGINX} /etc/nginx/sites-enabled/pterodactyl.conf
 if [ "$NX_SERVER_NAME" = "_" ] && [ -L /etc/nginx/sites-enabled/default ]; then rm -f /etc/nginx/sites-enabled/default; fi
 nginx -t
 systemctl reload nginx
@@ -252,8 +273,8 @@ systemctl reload nginx
     id: 'verify',
     title: 'Vérification des services et de l’accès au panel',
     script: `systemctl is-active --quiet nginx php8.3-fpm mariadb redis-server pteroq
-cd /var/www/pterodactyl
-sudo -u www-data php artisan --version
+cd ${PANEL_DIR}
+runuser -u www-data -- php8.3 artisan --version
 ${httpCodeSnippet(webProbe, '200|301|302|303|307|308')}PAGE=$(curl -k -s --max-time 20 ${webProbe} || true)
 if ! printf '%s' "$PAGE" | grep -qi 'pterodactyl'; then echo "La page du panel Pterodactyl n’est pas servie par Nginx (site par défaut ?)." >&2; exit 1; fi
 echo "Panel opérationnel."
@@ -283,9 +304,14 @@ export const pterodactylInstaller: InstallerModule = {
     const p = ctx.params
     const access = resolveAccess(p, 'domain')
     const { freePorts, reusableNginxPorts } = accessHostPorts(access, [80])
+    // Pterodactyl 2.x requires MariaDB 10.11+ (absent from Debian 11); 1.x still supports Debian 11.
+    const isV2 = /^v2\./.test(ctx.version)
     const checks = evaluateHost(facts, {
-      distros: ['ubuntu'],
-      versions: { ubuntu: ['22.04', '24.04'] },
+      distros: ['ubuntu', 'debian'],
+      versions: {
+        ubuntu: ['22.04', '24.04', '26.04'],
+        debian: isV2 ? ['12', '13'] : ['11', '12', '13']
+      },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 2048,
       recRamMb: 4096,
@@ -334,8 +360,7 @@ export const pterodactylInstaller: InstallerModule = {
       steps: buildPanelSteps(ctx.version, ssl, baseUrl, serverName, webProbe),
       meta: {
         units: ['nginx', 'php8.3-fpm', 'mariadb', 'redis-server', 'pteroq'],
-        supportsUpdate: false,
-        uninstallable: false,
+        uninstallable: true,
         result: {
           url: baseUrl,
           adminUrl: `${baseUrl}/admin`,
@@ -365,7 +390,7 @@ export const pterodactylInstaller: InstallerModule = {
           : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'Host: ${access.domain}' http://127.0.0.1/`
         : `curl -s -o /dev/null -w '%{http_code}' --max-time 20 http://127.0.0.1/`
     const res = await ctx.exec(
-      `echo "UNITS=$(systemctl is-active nginx php8.3-fpm mariadb redis-server pteroq 2>/dev/null | tr '\\n' ',' || true)"; echo "VERSION=$(cd /var/www/pterodactyl && sudo -u www-data php artisan --version 2>/dev/null | head -n 1 || true)"; echo "HTTP=$(${codeCmd} || true)"; echo "CRON=$(test -f /etc/cron.d/pterodactyl && echo ok || echo absent)"`,
+      `echo "UNITS=$(systemctl is-active nginx php8.3-fpm mariadb redis-server pteroq 2>/dev/null | tr '\\n' ',' || true)"; echo "VERSION=$(cd ${PANEL_DIR} && runuser -u www-data -- php8.3 artisan --version 2>/dev/null | head -n 1 || true)"; echo "HTTP=$(${codeCmd} || true)"; echo "CRON=$(test -f ${PANEL_CRON} && echo ok || echo absent)"`,
       { sudo: true }
     )
     const vals: Record<string, string> = {}
@@ -398,5 +423,30 @@ export const pterodactylInstaller: InstallerModule = {
       version: verify?.version ?? ctx.version,
       notes: ['Conservez l’adresse du panel et l’e-mail administrateur. Le mot de passe n’est jamais enregistré dans les journaux.']
     }
+  },
+
+  async uninstall(ctx: InstallerContext): Promise<PlanStep[]> {
+    const access = resolveAccess(ctx.params, 'domain')
+    const steps: PlanStep[] = [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation de Pterodactyl Panel',
+        description: 'Arrête et retire le worker pteroq, le cron, le site Nginx et les fichiers du panel. MariaDB, Redis, PHP-FPM, Nginx et la base « panel » sont conservés.',
+        script: `systemctl disable --now pteroq.service >/dev/null 2>&1 || true
+rm -f ${PANEL_UNIT}
+systemctl daemon-reload >/dev/null 2>&1 || true
+rm -f ${PANEL_CRON}
+rm -f /etc/nginx/sites-enabled/pterodactyl.conf ${PANEL_NGINX} /etc/nginx/conf.d/pterodactyl.conf
+if command -v nginx >/dev/null 2>&1; then
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+fi
+rm -rf ${PANEL_DIR}
+echo "Pterodactyl Panel désinstallé (MariaDB, Redis, PHP-FPM, Nginx et la base « panel » sont conservés)."
+`,
+        verify: `! systemctl is-active --quiet pteroq.service 2>/dev/null && test ! -e ${PANEL_UNIT} && test ! -e ${PANEL_CRON} && test ! -e ${PANEL_NGINX} && test ! -e /etc/nginx/sites-enabled/pterodactyl.conf && test ! -e /etc/nginx/conf.d/pterodactyl.conf && test ! -d ${PANEL_DIR} && echo "Pterodactyl retiré"`
+      }
+    ]
+    if (access.ssl) steps.push({ ...certbotDeleteStep(), env: { NX_DOMAIN: access.domain } })
+    return steps
   }
 }

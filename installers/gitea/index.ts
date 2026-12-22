@@ -164,7 +164,6 @@ echo "Gitea opérationnel (web $NX_HTTP_PORT, SSH Git $NX_SSH_PORT)."
       meta: {
         units: accessUnits(access, ['docker']),
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url,

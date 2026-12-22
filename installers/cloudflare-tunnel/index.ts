@@ -120,7 +120,6 @@ echo "Tunnel connecté au réseau Cloudflare."
       meta: {
         units: ['docker'],
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           version: 'latest',

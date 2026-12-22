@@ -138,7 +138,6 @@ echo "Interface d'administration accessible sur le port $NX_ADMIN_PORT."
       meta: {
         units: ['docker'],
         composeDir: dir,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url: `http://${ctx.vps.host}:${ports[2]}`,

@@ -108,7 +108,6 @@ ${httpCodeSnippet('http://127.0.0.1:$NX_PORT/', HTTP_OK)}echo "Uptime Kuma répo
       meta: {
         units: accessUnits(access, ['docker']),
         composeDir: DIR,
-        supportsUpdate: false,
         uninstallable: true,
         result: {
           url,

@@ -7,12 +7,15 @@ import { getInstaller, hasInstaller } from '../deployment/registry'
 import * as engine from '../deployment/engine'
 import { getDashboardData, refreshMetrics } from '../monitoring/dashboard'
 import * as domains from '../domains/domainService'
+import * as domainActions from '../domains/domainActions'
+import * as cloudflare from '../domains/cloudflareService'
 import * as backups from '../backups/backupService'
+import * as backupSchedules from '../backups/backupScheduleService'
 import * as services from '../services/serviceManager'
 import { encryptionAvailable } from '../security/secretStore'
 import { listActivities } from '../security/audit'
 import { all, get } from '../database/db'
-import type { AppOverview, CatalogEntry, InstallArgs, Settings, VpsInput, VpsTestInput } from '@shared/types'
+import type { AppOverview, BackupScheduleInput, CatalogEntry, InstallArgs, Settings, VpsInput, VpsTestInput } from '@shared/types'
 
 function handle<A extends unknown[], R>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: A) => Promise<R> | R): void {
   ipcMain.handle(channel, async (event, ...args) => {
@@ -144,6 +147,21 @@ export function registerIpcHandlers(): void {
   handle('domains:checkDns', (_e, name: string, vpsId?: string) => domains.checkDns(str(name, 'name'), typeof vpsId === 'string' ? vpsId : undefined))
   handle('domains:checkPorts', (_e, host: string) => domains.checkPorts(str(host, 'host')))
   handle('domains:checkCert', (_e, name: string) => domains.checkCert(str(name, 'name')))
+  handle('domains:configureProxy', (_e, input: { domainId: string; port: number; ssl: boolean; email?: string }) =>
+    domainActions.configureDomainProxy({
+      domainId: str(input?.domainId, 'domainId'),
+      port: Number(input?.port),
+      ssl: input?.ssl === true,
+      email: typeof input?.email === 'string' ? input.email : ''
+    })
+  )
+  handle('domains:renewCert', (_e, id: string) => domainActions.renewDomainCertificate(str(id, 'id')))
+
+  // ---------- Cloudflare API (scoped token only) ----------
+  handle('cloudflare:status', () => cloudflare.getCloudflareStatus())
+  handle('cloudflare:saveToken', (_e, token: string) => cloudflare.connectCloudflare(str(token, 'token')))
+  handle('cloudflare:removeToken', () => cloudflare.removeCloudflareToken())
+  handle('cloudflare:applyDns', (_e, domainId: string) => cloudflare.applyCloudflareDns(str(domainId, 'domainId')))
 
   // ---------- Backups ----------
   handle('backups:list', () => backups.listBackups())
@@ -157,6 +175,21 @@ export function registerIpcHandlers(): void {
   handle('backups:download', (_e, id: string) => backups.downloadBackup(str(id, 'id')))
   handle('backups:verify', (_e, id: string) => backups.verifyBackup(str(id, 'id')))
   handle('backups:remove', (_e, id: string) => backups.removeBackup(str(id, 'id')))
+  handle('backups:schedules', () => backupSchedules.listBackupSchedules())
+  handle('backups:saveSchedule', (_e, input: Partial<BackupScheduleInput>) =>
+    backupSchedules.saveBackupSchedule({
+      id: typeof input?.id === 'string' && input.id.trim() ? input.id : undefined,
+      vpsId: str(input?.vpsId, 'vpsId'),
+      label: str(input?.label, 'label'),
+      includes: Array.isArray(input?.includes) ? input.includes.filter((x): x is string => typeof x === 'string') : [],
+      frequency: (input?.frequency === 'hours' ? 'hours' : input?.frequency === 'daily' ? 'daily' : input?.frequency) as BackupScheduleInput['frequency'],
+      timeOfDay: typeof input?.timeOfDay === 'string' ? input.timeOfDay : '',
+      intervalHours: Number(input?.intervalHours ?? 0),
+      enabled: input?.enabled === undefined ? undefined : input.enabled === true
+    })
+  )
+  handle('backups:removeSchedule', (_e, id: string) => backupSchedules.removeBackupSchedule(str(id, 'id')))
+  handle('backups:runScheduleNow', (_e, id: string) => backupSchedules.runBackupScheduleNow(str(id, 'id')))
 
   // ---------- Services ----------
   handle('services:list', () => services.listServices())
@@ -164,5 +197,6 @@ export function registerIpcHandlers(): void {
   handle('services:action', (_e, id: string, action: 'start' | 'stop' | 'restart') => services.serviceAction(str(id, 'id'), action))
   handle('services:logs', (_e, id: string) => services.getServiceLogs(str(id, 'id')))
   handle('services:uninstall', (_e, id: string) => services.uninstallService(str(id, 'id')))
+  handle('services:update', (_e, id: string) => services.updateService(str(id, 'id')))
   handle('services:checkUpdates', () => services.checkServiceUpdates())
 }

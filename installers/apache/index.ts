@@ -34,7 +34,7 @@ export const apacheInstaller: InstallerModule = {
     const portErr = validatePort(port)
     const checks = evaluateHost(facts, {
       distros: ['ubuntu', 'debian'],
-      versions: { ubuntu: ['22.04', '24.04'], debian: ['12', '13'] },
+      minVersions: { ubuntu: '20.04', debian: '11' },
       archs: ['x86_64', 'aarch64'],
       minRamMb: 256,
       minDiskGb: 1,
@@ -100,8 +100,7 @@ echo "Apache répond sur le port $NX_PORT."
       steps,
       meta: {
         units: ['apache2'],
-        supportsUpdate: false,
-        uninstallable: false,
+        uninstallable: true,
         result: {
           url: `http://${ctx.vps.host}:${port}`,
           adminUrl: `http://${ctx.vps.host}:${port}`,
@@ -146,5 +145,27 @@ echo "Apache répond sur le port $NX_PORT."
       version: verify?.version ?? 'distro',
       notes: [`Apache sert la page /srv/nx-apache sur le port ${port}.`, 'Le pare-feu du VPS n’a pas été modifié.']
     }
+  },
+
+  async uninstall() {
+    return [
+      {
+        id: 'uninstall',
+        title: 'Désinstallation d’Apache',
+        description: 'Retire le site nx-apache, arrête le service et supprime les paquets Apache.',
+        script: `a2dissite nx-apache >/dev/null 2>&1 || true
+rm -f /etc/apache2/sites-available/nx-apache.conf
+systemctl disable --now apache2 >/dev/null 2>&1 || true
+if command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y apache2 apache2-bin apache2-data >/dev/null 2>&1 || apt-get remove -y apache2
+else
+  echo "Distribution non prise en charge." >&2; exit 1
+fi
+rm -rf /srv/nx-apache
+echo "Apache désinstallé (la configuration /etc/apache2 est conservée)."
+`,
+        verify: '! systemctl is-active --quiet apache2 2>/dev/null && ! command -v apache2 >/dev/null 2>&1 && echo "Apache retiré"'
+      }
+    ]
   }
 }

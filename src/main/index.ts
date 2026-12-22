@@ -6,6 +6,7 @@ import { getSettings, initSettings } from './services/settings'
 import { initAudit } from './security/audit'
 import { registerIpcHandlers } from './ipc'
 import { recoverInterruptedInstallations } from './deployment/engine'
+import { isBackupSchedulerBusy, startBackupScheduler, stopBackupScheduler, waitForBackupSchedulerIdle } from './backups/backupScheduleService'
 import { closeAllSessions } from './ssh/sshManager'
 
 let mainWindow: BrowserWindow | null = null
@@ -48,6 +49,7 @@ async function bootstrap(): Promise<void> {
   // Installations left 'running' or 'queued' by a previous session become 'interrupted'.
   recoverInterruptedInstallations()
   registerIpcHandlers()
+  startBackupScheduler()
   Menu.setApplicationMenu(null)
   createWindow()
 }
@@ -105,7 +107,23 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
-app.on('before-quit', () => {
+let quitPrepared = false
+
+app.on('before-quit', (event) => {
+  if (quitPrepared) return
+  if (isBackupSchedulerBusy()) {
+    // Let a running backup store its result before closing SSH sessions and the database.
+    event.preventDefault()
+    quitPrepared = true
+    stopBackupScheduler()
+    void waitForBackupSchedulerIdle(15000).finally(() => {
+      closeAllSessions()
+      closeDatabase()
+      app.quit()
+    })
+    return
+  }
+  stopBackupScheduler()
   closeAllSessions()
   closeDatabase()
 })

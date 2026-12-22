@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Cloud, Globe, Lock, Plus, RefreshCw, Server, ShieldCheck, Trash2, XCircle } from 'lucide-react'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, Toggle } from '../components/ui'
 import { useToast } from '../lib/toast'
 import { cn, errText, formatDate } from '../lib/utils'
 import type { PageProps } from '../lib/nav'
-import type { CertInfo, DnsCheck, Domain, PortCheck, Vps } from '@shared/types'
+import type { CertInfo, CloudflareStatus, DnsCheck, Domain, PortCheck, Vps } from '@shared/types'
 import { validateDomain } from '@shared/validators'
 
 interface Checks {
@@ -28,12 +28,22 @@ export function DomainsPage(): JSX.Element {
   const [saving, setSaving] = useState(false)
   const [checks, setChecks] = useState<Record<string, Checks>>({})
   const [deleting, setDeleting] = useState<Domain | null>(null)
+  const [cfStatus, setCfStatus] = useState<CloudflareStatus | null>(null)
+  const [actionBusy, setActionBusy] = useState<Record<string, string>>({})
+  const [actionResults, setActionResults] = useState<Record<string, string>>({})
+  const [proxyDomain, setProxyDomain] = useState<Domain | null>(null)
+  const [proxyPort, setProxyPort] = useState('3000')
+  const [proxySsl, setProxySsl] = useState(true)
+  const [proxyEmail, setProxyEmail] = useState('')
+  const [proxyError, setProxyError] = useState('')
+  const [renewing, setRenewing] = useState<Domain | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const [d, v] = await Promise.all([window.nx.domains.list(), window.nx.vps.list()])
+      const [d, v, cf] = await Promise.all([window.nx.domains.list(), window.nx.vps.list(), window.nx.cloudflare.status().catch(() => null)])
       setDomains(d)
       setVpsList(v)
+      setCfStatus(cf)
       setVpsId((prev) => prev || v[0]?.id || '')
     } catch (err) {
       toast.error('Chargement des domaines impossible', errText(err))
@@ -109,6 +119,97 @@ export function DomainsPage(): JSX.Element {
     }
   }
 
+  const markBusy = (id: string, kind: string): void => setActionBusy((b) => ({ ...b, [id]: kind }))
+  const clearBusy = (id: string): void =>
+    setActionBusy((b) => {
+      const next = { ...b }
+      delete next[id]
+      return next
+    })
+  const setActionMessage = (id: string, message: string): void => setActionResults((r) => ({ ...r, [id]: message }))
+
+  const applyCloudflareDns = async (domain: Domain): Promise<void> => {
+    if (!cfStatus?.configured) {
+      toast.error('Cloudflare non configuré', 'Ajoutez un jeton API Cloudflare à portées limitées dans Paramètres.')
+      return
+    }
+    markBusy(domain.id, 'dns')
+    try {
+      const res = await window.nx.cloudflare.applyDns(domain.id)
+      setActionMessage(domain.id, res.message)
+      toast.success('DNS Cloudflare configuré', res.message)
+    } catch (e) {
+      toast.error('DNS Cloudflare impossible', errText(e))
+    } finally {
+      clearBusy(domain.id)
+    }
+  }
+
+  const openProxy = (domain: Domain): void => {
+    setProxyDomain(domain)
+    setProxyPort('3000')
+    setProxySsl(true)
+    setProxyEmail('')
+    setProxyError('')
+  }
+
+  const closeProxy = (): void => {
+    if (proxyDomain && actionBusy[proxyDomain.id] === 'proxy') return
+    setProxyDomain(null)
+    setProxyError('')
+  }
+
+  const configureProxy = async (): Promise<void> => {
+    if (!proxyDomain) return
+    const port = Number(proxyPort)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setProxyError('Port invalide (1 à 65535).')
+      return
+    }
+    if (port === 80 || port === 443) {
+      setProxyError('Choisissez le port local du service (par exemple 3000) : les ports 80 et 443 sont réservés à Nginx.')
+      return
+    }
+    if (proxySsl && !proxyEmail.trim()) {
+      setProxyError('Adresse e-mail requise pour Let’s Encrypt.')
+      return
+    }
+    setProxyError('')
+    const domain = proxyDomain
+    markBusy(domain.id, 'proxy')
+    try {
+      const res = await window.nx.domains.configureProxy({ domainId: domain.id, port, ssl: proxySsl, email: proxyEmail.trim() })
+      const suffix = res.certificateExpiresAt ? ` Certificat valide jusqu’au ${formatDate(res.certificateExpiresAt)}.` : ''
+      setActionMessage(domain.id, res.message + suffix)
+      toast.success(proxySsl ? 'Nginx et SSL configurés' : 'Nginx configuré', res.message)
+      setProxyDomain(null)
+    } catch (e) {
+      setProxyError(errText(e))
+    } finally {
+      clearBusy(domain.id)
+    }
+  }
+
+  const renewCertificate = async (): Promise<void> => {
+    if (!renewing) return
+    const domain = renewing
+    markBusy(domain.id, 'renew')
+    try {
+      const res = await window.nx.domains.renewCert(domain.id)
+      setActionMessage(domain.id, res.message)
+      toast.success('Certificat renouvelé', res.message)
+      setRenewing(null)
+    } catch (e) {
+      toast.error('Renouvellement impossible', errText(e))
+      setRenewing(null)
+    } finally {
+      clearBusy(domain.id)
+    }
+  }
+
+  const proxyBusy = proxyDomain ? actionBusy[proxyDomain.id] === 'proxy' : false
+  const renewBusy = renewing ? actionBusy[renewing.id] === 'renew' : false
+
   return (
     <div className="animate-fadeIn">
       <PageHeader
@@ -150,6 +251,7 @@ export function DomainsPage(): JSX.Element {
           {domains.map((d) => {
             const c = checks[d.id] ?? {}
             const loadingKind = c.loading
+            const busyKind = actionBusy[d.id] ?? ''
             return (
               <Card key={d.id} className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -183,6 +285,31 @@ export function DomainsPage(): JSX.Element {
                     </button>
                   </div>
                 </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                  <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Avancé</span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<Cloud size={13} />}
+                    loading={busyKind === 'dns'}
+                    disabled={Boolean(loadingKind) || Boolean(busyKind) || !cfStatus?.configured}
+                    title={!cfStatus?.configured ? 'Configurez un jeton API Cloudflare dans Paramètres.' : 'Créer ou mettre à jour l’enregistrement A dans Cloudflare.'}
+                    onClick={() => void applyCloudflareDns(d)}
+                  >
+                    DNS Cloudflare
+                  </Button>
+                  <Button size="sm" variant="secondary" icon={<Server size={13} />} loading={busyKind === 'proxy'} disabled={Boolean(loadingKind) || Boolean(busyKind)} onClick={() => openProxy(d)}>
+                    Nginx + SSL
+                  </Button>
+                  <Button size="sm" variant="secondary" icon={<RefreshCw size={13} />} loading={busyKind === 'renew'} disabled={Boolean(loadingKind) || Boolean(busyKind)} onClick={() => setRenewing(d)}>
+                    Renouveler le certificat
+                  </Button>
+                  {!cfStatus?.configured ? <span className="text-[11px] text-ink-muted">Cloudflare : ajoutez un jeton dans Paramètres.</span> : null}
+                </div>
+                {actionResults[d.id] ? (
+                  <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.07] px-3.5 py-2.5 text-xs text-emerald-100">{actionResults[d.id]}</div>
+                ) : null}
 
                 {c.error ? <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">{c.error}</div> : null}
 
@@ -234,16 +361,16 @@ export function DomainsPage(): JSX.Element {
 
       <Card className="mt-5 p-5">
         <div className="flex items-start gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel text-ink-muted">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel text-emerald-300">
             <Cloud size={18} />
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-semibold text-ink">Fonctions avancées — À venir</h2>
-            <p className="mt-1 text-xs leading-relaxed text-ink-muted">Ces fonctions ne sont pas encore développées et sont signalées comme telles :</p>
+            <h2 className="text-sm font-semibold text-ink">Fonctions avancées</h2>
+            <p className="mt-1 text-xs leading-relaxed text-ink-muted">Disponibles depuis chaque domaine et depuis le jeton Cloudflare configuré dans Paramètres :</p>
             <ul className="mt-2.5 grid gap-1.5 text-xs text-ink-muted sm:grid-cols-2">
-              <li>• Intégration Cloudflare API (jeton à portées limitées uniquement, jamais d’identifiants de compte) — <span className="font-semibold text-ink-soft">À venir</span></li>
-              <li>• Génération automatique des configurations Nginx et SSL — <span className="font-semibold text-ink-soft">À venir</span></li>
-              <li>• Renouvellement des certificats depuis l’application — <span className="font-semibold text-ink-soft">À venir</span></li>
+              <li>• Intégration Cloudflare API (jeton à portées limitées uniquement, jamais d’identifiants de compte) — <span className="font-semibold text-emerald-300">Disponible</span></li>
+              <li>• Génération automatique des configurations Nginx et SSL — <span className="font-semibold text-emerald-300">Disponible</span></li>
+              <li>• Renouvellement des certificats depuis l’application — <span className="font-semibold text-emerald-300">Disponible</span></li>
             </ul>
           </div>
         </div>
@@ -288,6 +415,58 @@ export function DomainsPage(): JSX.Element {
           {formError && !formError.toLowerCase().includes('domaine') && !formError.includes('VPS') ? <p className="text-xs text-rose-400">{formError}</p> : null}
         </div>
       </Modal>
+
+      <Modal
+        open={Boolean(proxyDomain)}
+        onClose={closeProxy}
+        title="Configurer Nginx et SSL"
+        subtitle={`Domaine ${proxyDomain?.name ?? ''} — proxy inverse vers un service local du VPS ${proxyDomain?.vpsName ?? ''}.`}
+        size="md"
+        footer={
+          <>
+            <Button variant="ghost" onClick={closeProxy} disabled={proxyBusy}>
+              Annuler
+            </Button>
+            <Button loading={proxyBusy} onClick={() => void configureProxy()}>
+              Générer la configuration
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="Port local du service" required help="Le service doit écouter sur 127.0.0.1 (par exemple 3000 pour Grafana, 8080 pour une application).">
+            <Input type="number" min={1} max={65535} value={proxyPort} onChange={(e) => { setProxyPort(e.target.value); setProxyError('') }} />
+          </Field>
+          <div className="rounded-xl border border-line bg-panel/40 p-3.5">
+            <Toggle
+              checked={proxySsl}
+              onChange={(v) => { setProxySsl(v); setProxyError('') }}
+              label="Certificat SSL Let’s Encrypt"
+              description="Installe Nginx si nécessaire, génère la configuration du proxy, obtient le certificat et active la redirection HTTPS. Le domaine doit déjà pointer vers le VPS et les ports 80/443 doivent être ouverts."
+            />
+          </div>
+          {proxySsl ? (
+            <Field label="E-mail Let’s Encrypt" required help="Utilisé pour les avis d’expiration du certificat.">
+              <Input type="email" value={proxyEmail} onChange={(e) => { setProxyEmail(e.target.value); setProxyError('') }} placeholder="admin@exemple.fr" />
+            </Field>
+          ) : null}
+          {proxyError ? <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">{proxyError}</div> : null}
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(renewing)}
+        onClose={() => { if (!renewBusy) setRenewing(null) }}
+        title="Renouveler le certificat ?"
+        message={
+          <>
+            Le certificat Let’s Encrypt de <strong className="text-ink">{renewing?.name}</strong> sera renouvelé immédiatement avec Certbot (renouvellement forcé), puis Nginx sera rechargé. Let’s Encrypt limite les certificats par semaine : n’utilisez cette action que si nécessaire.
+          </>
+        }
+        confirmLabel="Renouveler"
+        loading={renewBusy}
+        onConfirm={() => void renewCertificate()}
+      />
 
       <ConfirmDialog
         open={Boolean(deleting)}
