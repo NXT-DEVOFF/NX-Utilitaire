@@ -35,6 +35,8 @@ export interface InstallerContext {
   }
   params: Record<string, string>
   version: string
+  /** Previously installed version when update() runs (needed for upgrade paths). */
+  fromVersion?: string
   isSimulation: boolean
   exec: (command: string, opts?: { sudo?: boolean; timeoutMs?: number }) => Promise<InstallerExecResult>
 }

@@ -3,13 +3,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
-  ChevronRight,
   Clock,
   Copy,
   Download,
   ExternalLink,
-  Eye,
-  Play,
+  Loader2,
   RotateCcw,
   Server,
   Square,
@@ -20,6 +18,8 @@ import {
 import { Badge, Button, Card, ConfirmDialog, EmptyState, PageHeader, ProgressBar, Spinner } from '../components/ui'
 import { SoftwareIcon } from '../components/SoftwareIcon'
 import { useToast } from '../lib/toast'
+import { useI18n, t as tr, getLanguage } from '../lib/i18n'
+import { localizeStepTitle } from '../lib/backendText'
 import { cn, copyText, errText, formatDate, formatDuration, formatTime, timeAgo } from '../lib/utils'
 import type { PageProps } from '../lib/nav'
 import type { Installation, InstallationStatus, LogEntry, LogLevel } from '@shared/types'
@@ -35,13 +35,14 @@ const STATUS_META: Record<InstallationStatus, { label: string; tone: 'gray' | 'g
   simulated: { label: 'Simulation', tone: 'sky' }
 }
 
+// The terminal keeps a dark background in both themes, so its text colors are fixed light colors.
 const LEVEL_CLASS: Record<LogLevel, string> = {
-  info: 'text-ink-soft',
-  cmd: 'text-accent-soft',
+  info: 'text-zinc-300',
+  cmd: 'text-zinc-100',
   out: 'text-zinc-300',
-  warn: 'text-amber-300',
-  error: 'text-rose-300',
-  success: 'text-emerald-300'
+  warn: 'text-[#fcd34d]',
+  error: 'text-[#fca5a5]',
+  success: 'text-[#6ee7b7]'
 }
 
 type FilterKey = 'all' | 'running' | 'success' | 'failed' | 'interrupted' | 'simulated'
@@ -67,18 +68,19 @@ function progressPercent(i: Installation): number {
   return Math.min(100, Math.round((i.currentStep / i.totalSteps) * 100))
 }
 
-function logsToText(i: Installation, logs: LogEntry[]): string {
-  const head = `# NX-UTILITAIRE — ${i.softwareName} ${i.version} sur ${i.vpsName}\n# Statut : ${STATUS_META[i.status].label} — ${formatDate(i.createdAt)}\n\n`
+function logsToText(i: Installation, logs: LogEntry[], statusLabel: string): string {
+  const head = `${tr('# {software} {version} sur {vpsName}', { software: i.softwareName, version: i.version, vpsName: i.vpsName })}\n${tr('# Statut : {status} — {date}', { status: statusLabel, date: formatDate(i.createdAt) })}\n\n`
   return (
     head +
     logs
-      .map((l) => `[${l.ts}] [${l.level.toUpperCase()}]${l.stepTitle ? ` [${l.stepTitle}]` : ''} ${l.message}`)
+      .map((l) => `[${l.ts}] [${l.level.toUpperCase()}]${l.stepTitle ? ` [${localizeStepTitle(l.stepTitle, getLanguage(), tr)}]` : ''} ${l.message}`)
       .join('\n')
   )
 }
 
 export function InstallationsPage({ navigate, params }: PageProps): JSX.Element {
   const toast = useToast()
+  const { language, t } = useI18n()
   const [list, setList] = useState<Installation[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -103,12 +105,12 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
       setList(data)
       return data
     } catch (err) {
-      toast.error('Chargement des installations impossible', errText(err))
+      toast.error(t('Chargement des installations impossible'), errText(err))
       return []
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [toast, t])
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -120,12 +122,12 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
         setLogs(res.logs)
         autoScrollRef.current = true
       } catch (err) {
-        toast.error('Détail indisponible', errText(err))
+        toast.error(t('Détail indisponible'), errText(err))
       } finally {
         setDetailLoading(false)
       }
     },
-    [toast]
+    [toast, t]
   )
 
   const select = useCallback(
@@ -199,19 +201,21 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
     try {
       await fn()
     } catch (err) {
-      toast.error('Action impossible', errText(err))
+      toast.error(t('Action impossible'), errText(err))
     } finally {
       setBusy('')
     }
   }
 
+  const statusLabel = (status: InstallationStatus): string => t(STATUS_META[status].label)
+
   const copyLogs = async (): Promise<void> => {
     if (!detail) return
     try {
-      await copyText(logsToText(detail, logs))
-      toast.success('Journaux copiés', 'Le contenu du terminal est dans le presse-papiers.')
+      await copyText(logsToText(detail, logs, statusLabel(detail.status)))
+      toast.success(t('Journaux copiés'), t('Le contenu du terminal est dans le presse-papiers.'))
     } catch (err) {
-      toast.error('Copie impossible', errText(err))
+      toast.error(t('Copie impossible'), errText(err))
     }
   }
 
@@ -220,9 +224,9 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
     setBusy('save')
     try {
       const p = await window.nx.deployments.saveLogs(detail.id)
-      if (p) toast.success('Journaux enregistrés', p)
+      if (p) toast.success(t('Journaux enregistrés'), p)
     } catch (err) {
-      toast.error('Enregistrement impossible', errText(err))
+      toast.error(t('Enregistrement impossible'), errText(err))
     } finally {
       setBusy('')
     }
@@ -233,14 +237,22 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
   const percent = current ? progressPercent(current) : 0
   const duration = current ? formatDuration((current.finishedAt ? new Date(current.finishedAt).getTime() : Date.now()) - new Date(current.startedAt ?? current.createdAt).getTime()) : ''
 
+  const progressLabel = (i: Installation): string => {
+    if (i.status === 'running') return i.stepTitle ? localizeStepTitle(i.stepTitle, language, t) : t('Préparation…')
+    if (i.status === 'queued') return t('En attente dans la file d’attente')
+    if (i.status === 'failed' || i.status === 'interrupted') return t('Étape en échec : {step}', { step: i.stepTitle ? localizeStepTitle(i.stepTitle, language, t) : '—' })
+    if (i.status === 'simulated') return t('Simulation terminée')
+    return t('Installation terminée')
+  }
+
   return (
     <div className="animate-fadeIn">
       <PageHeader
-        title="Installations"
-        description="Terminal en temps réel, progression par étapes, reprise après interruption et journaux téléchargeables. Les secrets ne sont jamais écrits dans les journaux."
+        title={t('Installations')}
+        description={t('Terminal en temps réel, progression par étapes, reprise après interruption et journaux téléchargeables. Les secrets ne sont jamais écrits dans les journaux.')}
         actions={
           <Button variant="secondary" icon={<TerminalSquare size={15} />} onClick={() => navigate('catalog')}>
-            Nouvelle installation
+            {t('Nouvelle installation')}
           </Button>
         }
       />
@@ -250,9 +262,9 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
       ) : list.length === 0 ? (
         <EmptyState
           icon={<TerminalSquare size={22} />}
-          title="Aucune installation"
-          description="Choisissez un logiciel dans le catalogue, configurez-le et lancez l’installation. Le terminal affichera chaque étape en direct."
-          action={<Button onClick={() => navigate('catalog')}>Ouvrir le catalogue</Button>}
+          title={t('Aucune installation')}
+          description={t('Choisissez un logiciel dans le catalogue, configurez-le et lancez l’installation. Le terminal affichera chaque étape en direct.')}
+          action={<Button onClick={() => navigate('catalog')}>{t('Ouvrir le catalogue')}</Button>}
         />
       ) : (
         <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
@@ -263,15 +275,15 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                 <button
                   key={f.key}
                   onClick={() => setFilter(f.key)}
-                  className={cn('rounded-full px-2.5 py-1 text-[11px] font-semibold transition', filter === f.key ? 'bg-accent/20 text-white' : 'text-ink-muted hover:bg-white/5 hover:text-ink')}
+                  className={cn('rounded-full px-2.5 py-1 text-[11px] font-semibold transition', filter === f.key ? 'bg-accent/20 text-ink' : 'text-ink-muted hover:bg-overlay/5 hover:text-ink')}
                 >
-                  {f.label} <span className="opacity-60">{counts[f.key]}</span>
+                  {t(f.label)} <span className={filter === f.key ? 'text-ink-soft' : 'text-ink-muted'}>{counts[f.key]}</span>
                 </button>
               ))}
             </div>
             <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1" style={{ maxHeight: 'calc(100vh - 260px)' }}>
               {filtered.length === 0 ? (
-                <p className="px-3 py-8 text-center text-xs text-ink-muted">Aucune installation dans ce filtre.</p>
+                <p className="px-3 py-8 text-center text-xs text-ink-muted">{t('Aucune installation dans ce filtre.')}</p>
               ) : (
                 filtered.map((i) => {
                   const sw = SOFTWARE_BY_ID[i.softwareId]
@@ -281,14 +293,14 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                     <button
                       key={i.id}
                       onClick={() => select(i.id)}
-                      className={cn('w-full rounded-xl border p-3 text-left transition', active ? 'border-accent/45 bg-accent/10' : 'border-transparent hover:border-linehi hover:bg-white/[0.03]')}
+                      className={cn('w-full rounded-xl border p-3 text-left transition', active ? 'border-accent/45 bg-accent/10' : 'border-transparent hover:border-linehi hover:bg-overlay/[0.03]')}
                     >
                       <div className="flex items-start gap-2.5">
                         <SoftwareIcon icon={sw?.icon ?? 'boxes'} size="sm" />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-sm font-semibold text-ink">{i.softwareName}</span>
-                            <Badge tone={meta.tone} dot>{meta.label}</Badge>
+                            <Badge tone={meta.tone} dot>{t(meta.label)}</Badge>
                           </div>
                           <p className="mt-0.5 truncate text-[11px] text-ink-muted">
                             {i.vpsName} · {i.version}
@@ -297,7 +309,7 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                             <ProgressBar value={progressPercent(i)} tone={i.status === 'failed' ? 'rose' : i.status === 'success' || i.status === 'simulated' ? 'green' : i.status === 'interrupted' ? 'amber' : 'primary'} height={4} />
                             <span className="w-8 shrink-0 text-right text-[10px] text-ink-faint">{progressPercent(i)}%</span>
                           </div>
-                          <p className="mt-1.5 text-[10px] text-ink-faint">{timeAgo(i.createdAt)}{i.simulation ? ' · simulation' : ''}</p>
+                          <p className="mt-1.5 text-[10px] text-ink-faint">{timeAgo(i.createdAt)}{i.simulation ? t(' · simulation') : ''}</p>
                         </div>
                       </div>
                     </button>
@@ -311,22 +323,22 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
           <div className={cn('min-w-0 space-y-4', !mobileDetail && 'hidden xl:block')}>
             {!current ? (
               <Card className="p-6">
-                <EmptyState icon={<TerminalSquare size={20} />} title="Sélectionnez une installation" description="Choisissez une tâche dans la liste pour afficher le terminal et le résultat." />
+                <EmptyState icon={<TerminalSquare size={20} />} title={t('Sélectionnez une installation')} description={t('Choisissez une tâche dans la liste pour afficher le terminal et le résultat.')} />
               </Card>
             ) : (
               <>
                 <Card className="p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-3">
-                      <button onClick={() => setMobileDetail(false)} className="mt-1 rounded-lg p-1.5 text-ink-muted hover:bg-white/5 hover:text-ink xl:hidden" aria-label="Retour à la liste">
+                      <button onClick={() => setMobileDetail(false)} className="mt-1 rounded-lg p-1.5 text-ink-muted hover:bg-overlay/5 hover:text-ink xl:hidden" aria-label={t('Retour à la liste')}>
                         <ChevronLeft size={18} />
                       </button>
                       <SoftwareIcon icon={software?.icon ?? 'boxes'} size="lg" />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="text-lg font-bold text-ink">{current.softwareName}</h2>
-                          <Badge tone={STATUS_META[current.status].tone} dot>{STATUS_META[current.status].label}</Badge>
-                          {current.simulation ? <Badge tone="sky">Simulation</Badge> : null}
+                          <Badge tone={STATUS_META[current.status].tone} dot>{statusLabel(current.status)}</Badge>
+                          {current.simulation ? <Badge tone="sky">{t('Simulation')}</Badge> : null}
                         </div>
                         <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
                           <span className="inline-flex items-center gap-1"><Server size={12} /> {current.vpsName}</span>
@@ -337,18 +349,18 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {current.status === 'queued' || current.status === 'running' ? (
-                        <Button size="sm" variant="danger" icon={<Square size={13} />} loading={busy === 'cancel'} onClick={() => void act('cancel', async () => { await window.nx.deployments.cancel(current.id); toast.info('Annulation demandée', 'La tâche va s’arrêter proprement.') })}>
-                          Annuler
+                        <Button size="sm" variant="danger" icon={<Square size={13} />} loading={busy === 'cancel'} onClick={() => void act('cancel', async () => { await window.nx.deployments.cancel(current.id); toast.info(t('Annulation demandée'), t('La tâche va s’arrêter proprement.')) })}>
+                          {t('Annuler')}
                         </Button>
                       ) : null}
                       {current.status === 'failed' || current.status === 'interrupted' ? (
-                        <Button size="sm" icon={<RotateCcw size={13} />} loading={busy === 'resume'} onClick={() => void act('resume', async () => { await window.nx.deployments.resume(current.id); toast.info('Reprise lancée', 'L’installation reprend à l’étape en échec.') })}>
-                          Reprendre l’installation
+                        <Button size="sm" icon={<RotateCcw size={13} />} loading={busy === 'resume'} onClick={() => void act('resume', async () => { await window.nx.deployments.resume(current.id); toast.info(t('Reprise lancée'), t('L’installation reprend à l’étape en échec.')) })}>
+                          {t('Reprendre l’installation')}
                         </Button>
                       ) : null}
                       {current.status !== 'running' && current.status !== 'queued' ? (
                         <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} onClick={() => setConfirmDelete(current)}>
-                          Supprimer
+                          {t('Supprimer')}
                         </Button>
                       ) : null}
                     </div>
@@ -357,10 +369,14 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                   <div className="mt-4">
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-ink-soft">
-                        {current.status === 'running' ? current.stepTitle || 'Préparation…' : current.status === 'queued' ? 'En attente dans la file d’attente' : current.status === 'failed' || current.status === 'interrupted' ? `Étape en échec : ${current.stepTitle || '—'}` : current.status === 'simulated' ? 'Simulation terminée' : 'Installation terminée'}
+                        {progressLabel(current)}
                       </span>
                       <span className="text-ink-muted">
-                        Étape {Math.min(current.currentStep + (current.status === 'running' ? 1 : 0), current.totalSteps) || 0}/{current.totalSteps || '—'} · {percent}%
+                        {t('Étape {step}/{total} · {percent}%', {
+                          step: Math.min(current.currentStep + (current.status === 'running' ? 1 : 0), current.totalSteps) || 0,
+                          total: current.totalSteps || '—',
+                          percent
+                        })}
                       </span>
                     </div>
                     <ProgressBar value={percent} tone={current.status === 'failed' ? 'rose' : current.status === 'success' || current.status === 'simulated' ? 'green' : current.status === 'interrupted' ? 'amber' : 'primary'} height={8} />
@@ -368,20 +384,20 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
 
                   <div className="mt-4 grid gap-2.5 text-xs sm:grid-cols-4">
                     <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Démarrée</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">{t('Démarrée')}</p>
                       <p className="mt-0.5 font-medium text-ink-soft">{current.startedAt ? formatDate(current.startedAt) : '—'}</p>
                     </div>
                     <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Terminée</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">{t('Terminée')}</p>
                       <p className="mt-0.5 font-medium text-ink-soft">{current.finishedAt ? formatDate(current.finishedAt) : '—'}</p>
                     </div>
                     <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Durée</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">{t('Durée')}</p>
                       <p className="mt-0.5 font-medium text-ink-soft">{duration}</p>
                     </div>
                     <div className="rounded-xl border border-line bg-panel/40 px-3 py-2.5">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Type</p>
-                      <p className="mt-0.5 font-medium text-ink-soft">{current.simulation ? 'Simulation' : current.meta?.composeDir ? 'Docker Compose' : 'SSH / systemd'}</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">{t('Type')}</p>
+                      <p className="mt-0.5 font-medium text-ink-soft">{current.simulation ? t('Simulation') : current.meta?.composeDir ? 'Docker Compose' : 'SSH / systemd'}</p>
                     </div>
                   </div>
 
@@ -389,8 +405,8 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                     <div className={cn('mt-4 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed', current.status === 'failed' ? 'border-rose-500/30 bg-rose-500/10 text-rose-200' : current.status === 'interrupted' ? 'border-amber-500/30 bg-amber-500/10 text-amber-100' : 'border-line bg-panel/50 text-ink-muted')}>
                       {current.status === 'failed' ? <XCircle size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
                       <div>
-                        <p className="font-semibold">{current.status === 'interrupted' ? 'Installation interrompue — reprise possible' : current.status === 'failed' ? 'Échec de l’installation' : 'Information'}</p>
-                        <p className="mt-0.5 break-words opacity-90">{current.error}</p>
+                        <p className="font-semibold">{current.status === 'interrupted' ? t('Installation interrompue — reprise possible') : current.status === 'failed' ? t('Échec de l’installation') : t('Information')}</p>
+                        <p className="mt-0.5 break-words opacity-90">{t(current.error)}</p>
                       </div>
                     </div>
                   ) : null}
@@ -398,12 +414,12 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                   {current.status === 'success' || current.status === 'simulated' ? (
                     <div className="mt-4 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.07] p-4">
                       <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
-                        <CheckCircle2 size={16} /> {current.status === 'simulated' ? 'Simulation terminée — aucune modification appliquée' : 'Installation vérifiée et opérationnelle'}
+                        <CheckCircle2 size={16} /> {current.status === 'simulated' ? t('Simulation terminée — aucune modification appliquée') : t('Installation vérifiée et opérationnelle')}
                       </div>
                       <div className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
                         {current.result.url ? (
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-xs text-ink-muted">Adresse</span>
+                            <span className="text-xs text-ink-muted">{t('Adresse')}</span>
                             <a href={current.result.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all text-right font-medium text-accent-soft hover:text-ink">
                               {current.result.url} <ExternalLink size={12} className="shrink-0" />
                             </a>
@@ -411,7 +427,7 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                         ) : null}
                         {current.result.adminUrl && current.result.adminUrl !== current.result.url ? (
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-xs text-ink-muted">Administration</span>
+                            <span className="text-xs text-ink-muted">{t('Administration')}</span>
                             <a href={current.result.adminUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all text-right font-medium text-accent-soft hover:text-ink">
                               {current.result.adminUrl} <ExternalLink size={12} className="shrink-0" />
                             </a>
@@ -419,19 +435,19 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                         ) : null}
                         {current.result.email ? (
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-xs text-ink-muted">E-mail administrateur</span>
+                            <span className="text-xs text-ink-muted">{t('E-mail administrateur')}</span>
                             <span className="text-right font-medium text-ink">{current.result.email}</span>
                           </div>
                         ) : null}
                         {current.result.username ? (
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-xs text-ink-muted">Nom d’utilisateur</span>
+                            <span className="text-xs text-ink-muted">{t('Nom d’utilisateur')}</span>
                             <span className="text-right font-medium text-ink">{current.result.username}</span>
                           </div>
                         ) : null}
                         {current.result.version ? (
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-xs text-ink-muted">Version installée</span>
+                            <span className="text-xs text-ink-muted">{t('Version installée')}</span>
                             <span className="text-right font-mono font-medium text-ink">{current.result.version}</span>
                           </div>
                         ) : null}
@@ -441,7 +457,7 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                           {(current.result.notes ?? []).map((n, idx) => (
                             <li key={idx} className="flex items-start gap-2">
                               <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                              {n}
+                              {t(n)}
                             </li>
                           ))}
                         </ul>
@@ -459,20 +475,22 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                         <span className="h-2.5 w-2.5 rounded-full bg-amber-400/70" />
                         <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/70" />
                       </span>
-                      <span className="ml-1 text-sm font-semibold text-ink">Terminal</span>
+                      <span className="ml-1 text-sm font-semibold text-ink">{t('Terminal')}</span>
                       {current.status === 'running' || current.status === 'queued' ? (
                         <span className="flex items-center gap-1.5 text-[11px] font-medium text-accent-soft">
-                          <span className="h-1.5 w-1.5 animate-pulseSoft rounded-full bg-accent-soft" /> en direct
+                          <span className="h-1.5 w-1.5 animate-pulseSoft rounded-full bg-accent-soft" /> {t('en direct')}
                         </span>
                       ) : null}
-                      <span className="text-[11px] text-ink-faint">{logs.length} ligne(s)</span>
+                      <span className="text-[11px] text-ink-faint">
+                        {logs.length > 1 ? t('{count} lignes', { count: logs.length }) : t('{count} ligne', { count: logs.length })}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Button size="xs" variant="secondary" icon={<Copy size={13} />} onClick={() => void copyLogs()} disabled={logs.length === 0}>
-                        Copier
+                        {t('Copier')}
                       </Button>
                       <Button size="xs" variant="secondary" icon={<Download size={13} />} loading={busy === 'save'} onClick={() => void downloadLogs()} disabled={logs.length === 0}>
-                        Télécharger
+                        {t('Télécharger')}
                       </Button>
                     </div>
                   </div>
@@ -486,19 +504,19 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                     style={{ maxHeight: 460 }}
                   >
                     {detailLoading && logs.length === 0 ? (
-                      <div className="flex h-48 items-center justify-center"><Spinner size={20} /></div>
+                      <div className="flex h-48 items-center justify-center"><Loader2 size={20} className="animate-spin text-zinc-300" /></div>
                     ) : logs.length === 0 ? (
-                      <div className="flex h-48 flex-col items-center justify-center gap-2 text-zinc-500">
+                      <div className="flex h-48 flex-col items-center justify-center gap-2 text-zinc-400">
                         <TerminalSquare size={22} />
-                        <span className="font-sans text-xs">Aucune sortie pour le moment.</span>
+                        <span className="font-sans text-xs">{t('Aucune sortie pour le moment.')}</span>
                       </div>
                     ) : (
                       logs.slice(-2000).map((l) => (
                         <div key={l.id} className="flex gap-2.5">
-                          <span className="shrink-0 select-none text-zinc-600">{formatTime(l.ts)}</span>
+                          <span className="shrink-0 select-none text-zinc-400">{formatTime(l.ts)}</span>
                           <span className={cn('min-w-0 whitespace-pre-wrap break-words', LEVEL_CLASS[l.level])}>
                             {l.level === 'cmd' ? '$ ' : l.level === 'success' ? '✓ ' : l.level === 'error' ? '✗ ' : l.level === 'warn' ? '! ' : ''}
-                            {l.message}
+                            {t(l.message)}
                           </span>
                         </div>
                       ))
@@ -514,13 +532,14 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
       <ConfirmDialog
         open={Boolean(confirmDelete)}
         onClose={() => setConfirmDelete(null)}
-        title="Supprimer cette installation ?"
+        title={t('Supprimer cette installation ?')}
         message={
           <>
-            L’entrée <strong className="text-ink">{confirmDelete?.softwareName}</strong> et ses journaux seront supprimés de NX-UTILITAIRE. Le logiciel installé sur le VPS n’est pas touché. Utilisez la page Services pour désinstaller un service.
+            {t('L’entrée')} <strong className="text-ink">{confirmDelete?.softwareName}</strong>
+            {t(' et ses journaux seront supprimés de NX-UTILITAIRE. Le logiciel installé sur le VPS n’est pas touché. Utilisez la page Services pour désinstaller un service.')}
           </>
         }
-        confirmLabel="Supprimer"
+        confirmLabel={t('Supprimer')}
         danger
         onConfirm={() => {
           if (!confirmDelete) return
@@ -538,7 +557,7 @@ export function InstallationsPage({ navigate, params }: PageProps): JSX.Element 
                 setLogs([])
               }
             }
-            toast.success('Installation supprimée')
+            toast.success(t('Installation supprimée'))
           })
         }}
       />

@@ -15,15 +15,19 @@ import {
   Rocket,
   Search,
   Server,
+  ServerCog,
   ShieldAlert,
   XCircle
 } from 'lucide-react'
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageHeader, ProgressBar, Select, Spinner, Textarea, Toggle } from '../components/ui'
 import { SoftwareIcon } from '../components/SoftwareIcon'
+import { PterodactylNodeAssistant } from '../components/PterodactylNodeAssistant'
 import { useToast } from '../lib/toast'
+import { useI18n } from '../lib/i18n'
+import { localizeCatalogText, localizeDomainText } from '../lib/backendText'
 import { cn, errText } from '../lib/utils'
 import type { PageProps } from '../lib/nav'
-import type { CatalogEntry, DnsCheck, Domain, ParamField, PreflightResult, Vps, VersionOption } from '@shared/types'
+import type { CatalogEntry, DnsCheck, Domain, ParamField, PreflightResult, PterodactylNodeResult, Vps, VersionOption } from '@shared/types'
 import { CATEGORY_LABELS, type SoftwareCategory } from '@shared/types'
 import { ACCESS_MODE_CHOICES, ACCESS_MODE_KEY, isFieldVisible, type AccessMode } from '@shared/access'
 import { validateDomain, validateField } from '@shared/validators'
@@ -51,11 +55,12 @@ function WizardField({
   suggestions?: string[]
   onSuggestion?: (v: string) => void
 }): JSX.Element {
+  const { t } = useI18n()
   if (field.key === ACCESS_MODE_KEY) {
     const choices = field.options?.length ? field.options.map((o) => ({ ...o, description: o.description ?? '' })) : ACCESS_MODE_CHOICES
     return (
       <div className="sm:col-span-2">
-        <p className="label-base">{field.label}</p>
+        <p className="label-base">{t(field.label)}</p>
         <div className="grid gap-2.5 sm:grid-cols-2">
           {choices.map((choice) => {
             const selected = value === choice.value
@@ -75,14 +80,14 @@ function WizardField({
                 </span>
                 {choice.value === 'domain' ? <Globe size={16} className="mt-0.5 shrink-0 text-ink-muted" /> : <Server size={16} className="mt-0.5 shrink-0 text-ink-muted" />}
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-ink">{choice.label}</span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-muted">{choice.description}</span>
+                  <span className="block text-sm font-semibold text-ink">{t(choice.label)}</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-muted">{t(choice.description)}</span>
                 </span>
               </button>
             )
           })}
         </div>
-        {field.help && !error ? <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">{field.help}</p> : null}
+        {field.help && !error ? <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">{t(field.help)}</p> : null}
         {error ? <p className="mt-1.5 text-xs font-medium text-rose-400">{error}</p> : null}
       </div>
     )
@@ -90,7 +95,7 @@ function WizardField({
   if (field.type === 'checkbox') {
     return (
       <div className="rounded-xl border border-line bg-panel/40 p-3.5 sm:col-span-2">
-        <Toggle checked={value === 'true'} onChange={(v) => onChange(v ? 'true' : 'false')} label={field.label} description={field.help} />
+        <Toggle checked={value === 'true'} onChange={(v) => onChange(v ? 'true' : 'false')} label={t(field.label)} description={field.help ? t(field.help) : undefined} />
       </div>
     )
   }
@@ -98,21 +103,21 @@ function WizardField({
   const isSecret = Boolean(field.secret || field.type === 'password')
   return (
     <div className={cn(wide && 'sm:col-span-2')}>
-      <Field label={field.label} required={field.required} error={error} help={field.help}>
+      <Field label={t(field.label)} required={field.required} error={error} help={field.help ? t(field.help) : undefined}>
         {field.type === 'select' ? (
           <Select value={value} onChange={(e) => onChange(e.target.value)}>
             {(field.options ?? []).map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                {t(o.label)}
               </option>
             ))}
           </Select>
         ) : field.type === 'textarea' ? (
-          <Textarea value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} rows={3} />
+          <Textarea value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder ? t(field.placeholder) : undefined} rows={3} />
         ) : isSecret ? (
           <div className="relative">
-            <Input type={secretVisible ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} autoComplete="new-password" className="pr-10" />
-            <button type="button" onClick={toggleSecret} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted transition hover:text-ink" aria-label="Afficher ou masquer">
+            <Input type={secretVisible ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder ? t(field.placeholder) : undefined} autoComplete="new-password" className="pr-10" />
+            <button type="button" onClick={toggleSecret} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted transition hover:text-ink" aria-label={t('Afficher ou masquer')}>
               {secretVisible ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
           </div>
@@ -121,7 +126,7 @@ function WizardField({
             type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : 'text'}
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            placeholder={field.placeholder}
+            placeholder={field.placeholder ? t(field.placeholder) : undefined}
             min={field.min}
             max={field.max}
             spellCheck={false}
@@ -130,7 +135,7 @@ function WizardField({
       </Field>
       {field.key === 'domain' && suggestions && suggestions.length > 0 ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-ink-faint">Suggestions :</span>
+          <span className="text-[11px] text-ink-faint">{t('Suggestions :')}</span>
           {suggestions.map((s) => (
             <button
               key={s}
@@ -167,6 +172,7 @@ function InstallWizard({
   onGoToVps: () => void
 }): JSX.Element {
   const toast = useToast()
+  const { language, t } = useI18n()
   const [step, setStep] = useState(0)
   const [vpsList, setVpsList] = useState<Vps[]>([])
   const [vpsLoading, setVpsLoading] = useState(true)
@@ -190,6 +196,7 @@ function InstallWizard({
   const [confirmed, setConfirmed] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState('')
+  const [nodeAssistantOpen, setNodeAssistantOpen] = useState(false)
 
   const fields = software.fields
   const hasAccessChoice = useMemo(() => fields.some((f) => f.key === ACCESS_MODE_KEY), [fields])
@@ -198,6 +205,10 @@ function InstallWizard({
   const generalFields = useMemo(() => visibleFields.filter((f) => f.group === 'general'), [visibleFields])
   const domainFields = useMemo(() => visibleFields.filter((f) => f.group === 'domain'), [visibleFields])
   const accessFields = useMemo(() => visibleFields.filter((f) => f.group === 'access' || f.group === 'database' || !f.group), [visibleFields])
+  const accessHasSecrets = useMemo(
+    () => accessFields.some((f) => f.secret || f.type === 'password' || f.group === 'database'),
+    [accessFields]
+  )
   const advancedFields = useMemo(() => visibleFields.filter((f) => f.group === 'advanced'), [visibleFields])
   const hasDomainField = fields.some((f) => f.key === 'domain')
   const selectedVpsObj = useMemo(() => vpsList.find((v) => v.id === selectedVps[0]), [vpsList, selectedVps])
@@ -272,7 +283,7 @@ function InstallWizard({
         if (f.key === 'domain' && !(params.domain ?? '').trim()) err = 'Sous-domaine ou domaine requis pour ce mode d’accès.'
         if (f.key === 'ssl_email' && params.ssl === 'true' && !(params.ssl_email ?? '').trim()) err = 'E-mail requis pour activer HTTPS.'
       }
-      if (err) out[f.key] = err
+      if (err) out[f.key] = t(err)
     }
     return out
   }, [stepFields, params, hasAccessChoice, accessModeValue])
@@ -306,9 +317,9 @@ function InstallWizard({
 
   const runDnsCheck = async (): Promise<void> => {
     const domain = (params.domain ?? '').trim()
-    const err = validateField(domainFields.find((f) => f.key === 'domain') ?? { key: 'domain', label: 'Domaine', type: 'domain' }, domain)
+    const err = validateField(domainFields.find((f) => f.key === 'domain') ?? { key: 'domain', label: t('Domaine'), type: 'domain' }, domain)
     if (err) {
-      setDnsError(err)
+      setDnsError(t(err))
       setDnsCheck(null)
       return
     }
@@ -347,7 +358,7 @@ function InstallWizard({
     setLaunchError('')
     if (step === 0) {
       if (selectedVps.length === 0) {
-        toast.warn('Sélection requise', 'Choisissez au moins un VPS cible.')
+        toast.warn(t('Sélection requise'), t('Choisissez au moins un VPS cible.'))
         return
       }
       setStep(1)
@@ -355,7 +366,7 @@ function InstallWizard({
     }
     if (step === 1) {
       if (!version) {
-        toast.warn('Version requise', 'Sélectionnez une version officielle.')
+        toast.warn(t('Version requise'), t('Sélectionnez une version officielle.'))
         return
       }
       setStep(2)
@@ -365,7 +376,7 @@ function InstallWizard({
     if (step === 2 || step === 3 || step === 4) {
       if (Object.keys(stepErrors).length > 0) {
         setShowErrors(true)
-        toast.warn('Champs à corriger', 'Corrigez les champs signalés avant de continuer.')
+        toast.warn(t('Champs à corriger'), t('Corrigez les champs signalés avant de continuer.'))
         return
       }
       setShowErrors(false)
@@ -379,7 +390,7 @@ function InstallWizard({
     }
     if (step === 5) {
       if (!allPreflightOk && !simulate) {
-        toast.warn('Vérification incomplète', 'Toutes les vérifications doivent être réussies, ou activez la simulation.')
+        toast.warn(t('Vérification incomplète'), t('Toutes les vérifications doivent être réussies, ou activez la simulation.'))
         return
       }
       setStep(6)
@@ -399,11 +410,14 @@ function InstallWizard({
     setLaunchError('')
     try {
       const created = await window.nx.deployments.start({ softwareId: software.id, vpsIds: selectedVps, version, params: payloadParams, simulate })
-      toast.success(simulate ? 'Simulation lancée' : 'Installation lancée', `${created.length} tâche(s) créée(s). Suivez la progression dans la page Installations.`)
+      toast.success(
+        simulate ? t('Simulation lancée') : t('Installation lancée'),
+        t('{count} tâche(s) créée(s). Suivez la progression dans la page Installations.', { count: created.length })
+      )
       onLaunched(created.map((c) => c.id))
     } catch (err) {
       setLaunchError(errText(err))
-      toast.error('Lancement impossible', errText(err))
+      toast.error(t('Lancement impossible'), t(errText(err)))
     } finally {
       setLaunching(false)
     }
@@ -411,6 +425,29 @@ function InstallWizard({
 
   const toggleVps = (id: string): void => {
     setSelectedVps((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+    // A DNS result is tied to the first selected VPS: never keep showing it after the selection changes.
+    setDnsCheck(null)
+    setDnsError('')
+  }
+
+  const applyNodeResult = (created: PterodactylNodeResult): void => {
+    if (selectedVps.length !== 1) {
+      toast.warn(
+        t('Un seul VPS à la fois'),
+        t('L’assistant crée un nœud pour un seul VPS : sélectionnez un seul serveur avant d’utiliser les valeurs Wings.')
+      )
+      return
+    }
+    setParams((p) => ({ ...p, panel_url: created.panelUrl, node_id: String(created.nodeId), node_token: created.token }))
+    setTouched((t) => ({ ...t, panel_url: true, node_id: true, node_token: true }))
+    setShowErrors(false)
+    toast.success(
+      t('Nœud Pterodactyl prêt'),
+      t('ID {id}, jeton et adresse du panel remplis. {count} allocation(s) configurée(s) sur le nœud.', {
+        id: created.nodeId,
+        count: created.allocations.length
+      })
+    )
   }
 
   const secretMask = (value: string): string => (value ? '••••••••' : '—')
@@ -434,9 +471,9 @@ function InstallWizard({
   )
 
   const summaryValue = (f: ParamField, value: string): string => {
-    if (f.key === ACCESS_MODE_KEY) return f.options?.find((o) => o.value === value)?.label ?? ACCESS_MODE_CHOICES.find((c) => c.value === value)?.label ?? value
+    if (f.key === ACCESS_MODE_KEY) return t(f.options?.find((o) => o.value === value)?.label ?? ACCESS_MODE_CHOICES.find((c) => c.value === value)?.label ?? value)
     if (f.secret || f.type === 'password') return secretMask(value)
-    if (f.type === 'checkbox') return value === 'true' ? 'Oui' : 'Non'
+    if (f.type === 'checkbox') return value === 'true' ? t('Oui') : t('Non')
     return value || '—'
   }
 
@@ -444,20 +481,20 @@ function InstallWizard({
     <>
       {step > 0 ? (
         <Button variant="ghost" icon={<ChevronLeft size={15} />} onClick={() => setStep(step - 1)} disabled={launching}>
-          Précédent
+          {t('Précédent')}
         </Button>
       ) : null}
       <div className="flex-1" />
       <Button variant="ghost" onClick={onClose} disabled={launching}>
-        Annuler
+        {t('Annuler')}
       </Button>
       {step < 5 ? (
         <Button onClick={goNext}>
-          Suivant <ChevronRight size={15} />
+          {t('Suivant')} <ChevronRight size={15} />
         </Button>
       ) : step === 5 ? (
         <Button onClick={goNext} disabled={anyPreflightLoading || (!allPreflightOk && !simulate)}>
-          Voir le récapitulatif <ChevronRight size={15} />
+          {t('Voir le récapitulatif')} <ChevronRight size={15} />
         </Button>
       ) : (
         <Button
@@ -468,18 +505,19 @@ function InstallWizard({
           onClick={() => void launch()}
           className="uppercase tracking-wide"
         >
-          {simulate ? 'Lancer la simulation' : 'Lancer l’installation'}
+          {simulate ? t('Lancer la simulation') : t('Lancer l’installation')}
         </Button>
       )}
     </>
   )
 
   return (
+    <>
     <Modal
       open
       onClose={launching ? () => undefined : onClose}
-      title={`Installer ${software.name}`}
-      subtitle={`Étape ${step + 1} sur ${WIZARD_STEPS.length} — ${WIZARD_STEPS[step]}`}
+      title={t('Installer {name}', { name: software.name })}
+      subtitle={t('Étape {step} sur {total} — {label}', { step: step + 1, total: WIZARD_STEPS.length, label: t(WIZARD_STEPS[step]) })}
       icon={<SoftwareIcon icon={software.icon} />}
       size="xl"
       footer={footer}
@@ -489,7 +527,7 @@ function InstallWizard({
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-medium uppercase tracking-wider text-ink-faint">
           {WIZARD_STEPS.map((label, i) => (
             <span key={label} className={cn(i === step && 'text-accent-soft', i < step && 'text-emerald-400/80')}>
-              {i + 1}. {label}
+              {i + 1}. {t(label)}
             </span>
           ))}
         </div>
@@ -503,13 +541,13 @@ function InstallWizard({
           ) : vpsList.length === 0 ? (
             <EmptyState
               icon={<Server size={20} />}
-              title="Aucun VPS enregistré"
-              description="Ajoutez d’abord un VPS avec ses accès SSH pour pouvoir y déployer un logiciel."
-              action={<Button size="sm" onClick={onGoToVps}>Ajouter un VPS</Button>}
+              title={t('Aucun VPS enregistré')}
+              description={t('Ajoutez d’abord un VPS avec ses accès SSH pour pouvoir y déployer un logiciel.')}
+              action={<Button size="sm" onClick={onGoToVps}>{t('Ajouter un VPS')}</Button>}
             />
           ) : (
             <>
-              <p className="mb-3 text-xs text-ink-muted">Sélectionnez un ou plusieurs serveurs cibles. Un déploiement indépendant sera créé pour chaque VPS, avec une limite de connexions simultanées configurable dans les paramètres.</p>
+              <p className="mb-3 text-xs text-ink-muted">{t('Sélectionnez un ou plusieurs serveurs cibles. Un déploiement indépendant sera créé pour chaque VPS, avec une limite de connexions simultanées configurable dans les paramètres.')}</p>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {vpsList.map((v) => {
                   const selected = selectedVps.includes(v.id)
@@ -530,7 +568,15 @@ function InstallWizard({
                         <span className="flex items-center justify-between gap-2">
                           <span className="truncate text-sm font-semibold text-ink">{v.name}</span>
                           <Badge tone={v.status === 'online' ? 'green' : v.status === 'unreachable' ? 'red' : 'amber'} dot>
-                            {v.status === 'online' ? 'En ligne' : v.status === 'installing' ? 'Installation' : v.status === 'offline' ? 'Hors ligne' : v.status === 'unreachable' ? 'Injoignable' : 'Non testé'}
+                            {v.status === 'online'
+                              ? t('En ligne')
+                              : v.status === 'installing'
+                                ? t('Installation')
+                                : v.status === 'offline'
+                                  ? t('Hors ligne')
+                                  : v.status === 'unreachable'
+                                    ? t('Injoignable')
+                                    : t('Non testé')}
                           </Badge>
                         </span>
                         <span className="mt-0.5 block truncate font-mono text-[11px] text-ink-muted">{v.host}{v.info?.prettyName ? ` · ${v.info.prettyName}` : ''}{v.info?.publicIp ? ` · ${v.info.publicIp}` : ''}</span>
@@ -539,7 +585,7 @@ function InstallWizard({
                   )
                 })}
               </div>
-              {selectedVps.length > 0 ? <p className="mt-3 text-xs font-medium text-accent-soft">{selectedVps.length} VPS sélectionné(s).</p> : null}
+              {selectedVps.length > 0 ? <p className="mt-3 text-xs font-medium text-accent-soft">{t('{count} VPS sélectionné(s).', { count: selectedVps.length })}</p> : null}
             </>
           )}
         </div>
@@ -553,23 +599,23 @@ function InstallWizard({
               <SoftwareIcon icon={software.icon} />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-ink">{software.name}</p>
-                <p className="mt-1 text-xs leading-relaxed text-ink-muted">{software.description}</p>
-                <p className="mt-2 text-[11px] text-ink-faint">Compatibilité : {software.compatibility}</p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-muted">{t(software.description)}</p>
+                <p className="mt-2 text-[11px] text-ink-faint">{t('Compatibilité : {value}', { value: t(software.compatibility) })}</p>
               </div>
             </div>
           </div>
-          <h3 className="mb-2 text-sm font-semibold text-ink">Version à installer</h3>
+          <h3 className="mb-2 text-sm font-semibold text-ink">{t('Version à installer')}</h3>
           {versionsLoading ? (
             <div className="flex items-center gap-2 rounded-xl border border-line bg-panel/40 px-4 py-5 text-xs text-ink-muted">
-              <Spinner size={15} /> Récupération des versions officielles disponibles…
+              <Spinner size={15} /> {t('Récupération des versions officielles disponibles…')}
             </div>
           ) : versionsError ? (
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
-              <p className="font-medium">Impossible de récupérer les versions officielles.</p>
-              <p className="mt-1 break-words text-xs opacity-90">{versionsError}</p>
-              <p className="mt-1.5 text-xs opacity-80">Aucune version n’est inventée : réessayez lorsque la source officielle est joignable.</p>
+              <p className="font-medium">{t('Impossible de récupérer les versions officielles.')}</p>
+              <p className="mt-1 break-words text-xs opacity-90">{t(versionsError)}</p>
+              <p className="mt-1.5 text-xs opacity-80">{t('Aucune version n’est inventée : réessayez lorsque la source officielle est joignable.')}</p>
               <Button size="sm" variant="secondary" className="mt-3" onClick={() => void loadVersions()}>
-                Réessayer
+                {t('Réessayer')}
               </Button>
             </div>
           ) : (
@@ -588,14 +634,14 @@ function InstallWizard({
                     {version === v.value ? <span className="h-1.5 w-1.5 rounded-full bg-on-accent" /> : null}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-ink">{v.label}</span>
-                    {v.detail ? <span className="mt-0.5 block text-[11px] text-ink-muted">{v.detail}</span> : null}
+                    <span className="block text-sm font-semibold text-ink">{localizeCatalogText(v.label, language, t)}</span>
+                    {v.detail ? <span className="mt-0.5 block text-[11px] text-ink-muted">{localizeCatalogText(v.detail, language, t)}</span> : null}
                   </span>
                 </button>
               ))}
             </div>
           )}
-          {!versionsLoading && !versionsError ? <p className="mt-3 text-[11px] leading-relaxed text-ink-faint">Les versions proviennent uniquement des sources officielles (releases GitHub ou dépôts de la distribution).</p> : null}
+          {!versionsLoading && !versionsError ? <p className="mt-3 text-[11px] leading-relaxed text-ink-faint">{t('Les versions proviennent uniquement des sources officielles (releases GitHub ou dépôts de la distribution).')}</p> : null}
         </div>
       ) : null}
 
@@ -604,32 +650,59 @@ function InstallWizard({
         <div className="space-y-5">
           {generalFields.length > 0 ? (
             <div>
-              <h3 className="mb-2.5 text-sm font-semibold text-ink">Paramètres du logiciel</h3>
+              <h3 className="mb-2.5 text-sm font-semibold text-ink">{t('Paramètres du logiciel')}</h3>
               {renderFields(generalFields)}
+            </div>
+          ) : null}
+          {software.id === 'wings' ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent2/25 bg-accent2/[0.06] px-4 py-3.5">
+              <div className="flex min-w-0 items-start gap-3">
+                <ServerCog size={17} className="mt-0.5 shrink-0 text-accent2" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">{t('Créer le nœud Pterodactyl et la configuration Wings')}</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+                    {t('L’assistant crée l’emplacement, le nœud et les allocations via l’API Application du panel, puis remplit l’ID du nœud, le jeton et l’adresse du panel (ports et allocations inclus).')}
+                  </p>
+                  {selectedVps.length > 1 ? (
+                    <p className="mt-1 text-[11px] leading-relaxed text-amber-300">
+                      {t('Plusieurs VPS sont sélectionnés : chaque VPS Wings doit avoir son propre nœud. Sélectionnez un seul VPS pour utiliser l’assistant.')}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<ServerCog size={14} />}
+                disabled={selectedVps.length !== 1}
+                onClick={() => setNodeAssistantOpen(true)}
+              >
+                {t('Créer le nœud dans le panel')}
+              </Button>
             </div>
           ) : null}
           {domainFields.length > 0 ? (
             <div>
-              <h3 className="mb-2.5 text-sm font-semibold text-ink">Domaine & accès web</h3>
+              <h3 className="mb-2.5 text-sm font-semibold text-ink">{t('Domaine & accès web')}</h3>
               {renderFields(domainFields)}
               {hasDomainField && accessModeValue === 'domain' ? (
                 <div className="mt-3 rounded-xl border border-line bg-panel/40 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm font-medium text-ink-soft">
-                      <Globe size={15} className="text-ink-muted" /> Vérification de la résolution DNS
+                      <Globe size={15} className="text-ink-muted" /> {t('Vérification de la résolution DNS')}
                     </div>
                     <Button size="sm" variant="secondary" loading={dnsLoading} onClick={() => void runDnsCheck()} disabled={!params.domain}>
-                      Vérifier le DNS
+                      {t('Vérifier le DNS')}
                     </Button>
                   </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">Vérifie que le domaine pointe vers l’adresse publique du premier VPS sélectionné. L’enregistrement A doit être créé chez votre registrar avant l’installation (surtout pour Let’s Encrypt).</p>
-                  {dnsError ? <p className="mt-2 text-xs font-medium text-rose-400">{dnsError}</p> : null}
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">{t('Vérifie que le domaine pointe vers l’adresse publique du premier VPS sélectionné. L’enregistrement A doit être créé chez votre registrar avant l’installation (surtout pour Let’s Encrypt).')}</p>
+                  {dnsError ? <p className="mt-2 text-xs font-medium text-rose-400">{t(dnsError)}</p> : null}
                   {dnsCheck ? (
                     <div className={cn('mt-2.5 rounded-lg border px-3 py-2.5 text-xs', dnsCheck.ok ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-amber-500/30 bg-amber-500/10 text-amber-200')}>
-                      <p className="font-medium">{dnsCheck.message}</p>
+                      <p className="font-medium">{localizeDomainText(dnsCheck.message, language, t)}</p>
                       <p className="mt-1 opacity-80">
-                        Résolu : {dnsCheck.resolvedIps.length ? dnsCheck.resolvedIps.join(', ') : 'aucun A'}
-                        {dnsCheck.cname.length ? ` · CNAME : ${dnsCheck.cname.join(', ')}` : ''} · Attendu : {dnsCheck.expectedIp || 'inconnu'}
+                        {t('Résolu : {ips}', { ips: dnsCheck.resolvedIps.length ? dnsCheck.resolvedIps.join(', ') : t('aucun A') })}
+                        {dnsCheck.cname.length ? ` · CNAME : ${dnsCheck.cname.join(', ')}` : ''} · {t('Attendu : {ip}', { ip: dnsCheck.expectedIp || t('inconnu') })}
                       </p>
                     </div>
                   ) : null}
@@ -638,13 +711,13 @@ function InstallWizard({
               {hasAccessChoice && accessModeValue === 'ip' ? (
                 <p className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-panel/40 px-3.5 py-2.5 text-[11px] leading-relaxed text-ink-muted">
                   <Server size={14} className="mt-0.5 shrink-0 text-accent-soft" />
-                  {fields.find((f) => f.key === ACCESS_MODE_KEY)?.ipAccessNotice ?? 'Accès par adresse IP : le service sera joignable directement sur l’adresse IP du VPS et le port configuré. Aucun domaine ni certificat n’est nécessaire.'}
+                  {t(fields.find((f) => f.key === ACCESS_MODE_KEY)?.ipAccessNotice ?? 'Accès par adresse IP : le service sera joignable directement sur l’adresse IP du VPS et le port configuré. Aucun domaine ni certificat n’est nécessaire.')}
                 </p>
               ) : null}
             </div>
           ) : null}
           {generalFields.length === 0 && domainFields.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-linehi px-4 py-8 text-center text-sm text-ink-muted">Ce logiciel ne demande aucun domaine ni paramètre général. Cliquez sur Suivant.</div>
+            <div className="rounded-xl border border-dashed border-linehi px-4 py-8 text-center text-sm text-ink-muted">{t('Ce logiciel ne demande aucun domaine ni paramètre général. Cliquez sur Suivant.')}</div>
           ) : null}
         </div>
       ) : null}
@@ -654,15 +727,17 @@ function InstallWizard({
         <div>
           {accessFields.length > 0 ? (
             <>
-              <h3 className="mb-2.5 text-sm font-semibold text-ink">Identifiants & base de données</h3>
+              <h3 className="mb-2.5 text-sm font-semibold text-ink">{accessHasSecrets ? t('Identifiants & base de données') : t('Options d’accès')}</h3>
               {renderFields(accessFields)}
-              <p className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-panel/40 px-3.5 py-2.5 text-[11px] leading-relaxed text-ink-muted">
-                <ShieldAlert size={14} className="mt-0.5 shrink-0 text-emerald-400" />
-                Les mots de passe et jetons sont chiffrés par Windows DPAPI et masqués dans les journaux. Ils sont transmis uniquement au VPS cible via SSH.
-              </p>
+              {accessHasSecrets ? (
+                <p className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-panel/40 px-3.5 py-2.5 text-[11px] leading-relaxed text-ink-muted">
+                  <ShieldAlert size={14} className="mt-0.5 shrink-0 text-emerald-400" />
+                  {t('Les mots de passe et jetons sont chiffrés par Windows DPAPI et masqués dans les journaux. Ils sont transmis uniquement au VPS cible via SSH.')}
+                </p>
+              ) : null}
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-linehi px-4 py-8 text-center text-sm text-ink-muted">Aucun identifiant n’est requis pour ce logiciel.</div>
+            <div className="rounded-xl border border-dashed border-linehi px-4 py-8 text-center text-sm text-ink-muted">{t('Aucun identifiant n’est requis pour ce logiciel.')}</div>
           )}
         </div>
       ) : null}
@@ -673,13 +748,13 @@ function InstallWizard({
           {advancedFields.length > 0 ? (
             <>
               <h3 className="mb-2.5 text-sm font-semibold text-ink">
-                {advancedFields.every((f) => f.key === 'allowed_ips') ? 'Restrictions d’accès' : 'Options avancées'}
+                {advancedFields.every((f) => f.key === 'allowed_ips') ? t('Restrictions d’accès') : t('Options avancées')}
               </h3>
               {renderFields(advancedFields)}
             </>
           ) : null}
           {advancedFields.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-linehi px-4 py-8 text-center text-sm text-ink-muted">Aucune option avancée pour ce logiciel.</div>
+            <div className="rounded-xl border border-dashed border-linehi px-4 py-8 text-center text-sm text-ink-muted">{t('Aucune option avancée pour ce logiciel.')}</div>
           ) : null}
         </div>
       ) : null}
@@ -689,34 +764,34 @@ function InstallWizard({
         <div>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-ink">Contrôle de compatibilité</h3>
-              <p className="mt-0.5 text-xs text-ink-muted">Distribution, architecture, ressources, systemd, ports disponibles et paramètres.</p>
+              <h3 className="text-sm font-semibold text-ink">{t('Contrôle de compatibilité')}</h3>
+              <p className="mt-0.5 text-xs text-ink-muted">{t('Distribution, architecture, ressources, systemd, ports disponibles et paramètres.')}</p>
             </div>
             <Button size="sm" variant="secondary" onClick={() => void runPreflight()} loading={anyPreflightLoading}>
-              Relancer la vérification
+              {t('Relancer la vérification')}
             </Button>
           </div>
           <div className="space-y-3">
             {selectedVps.map((id) => {
               const vps = vpsList.find((v) => v.id === id)
               const state = preflight[id]
-              const name = vps?.name ?? 'VPS'
+              const name = vps?.name ?? t('VPS')
               return (
                 <div key={id} className="rounded-xl border border-line bg-panel/40 p-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2 text-sm font-semibold text-ink"><Server size={14} className="text-accent-soft" /> {name}</span>
-                    {state?.loading ? <Spinner size={15} /> : state?.result ? <Badge tone={state.result.ok ? 'green' : 'red'}>{state.result.ok ? 'Compatible' : 'Non compatible'}</Badge> : state?.error ? <Badge tone="red">Erreur</Badge> : <Badge tone="gray">En attente</Badge>}
+                    {state?.loading ? <Spinner size={15} /> : state?.result ? <Badge tone={state.result.ok ? 'green' : 'red'}>{state.result.ok ? t('Compatible') : t('Non compatible')}</Badge> : state?.error ? <Badge tone="red">{t('Erreur')}</Badge> : <Badge tone="gray">{t('En attente')}</Badge>}
                   </div>
-                  {state?.loading ? <p className="mt-2 text-xs text-ink-muted">Analyse du VPS en cours…</p> : null}
-                  {state?.error ? <p className="mt-2 break-words text-xs text-rose-300">{state.error}</p> : null}
+                  {state?.loading ? <p className="mt-2 text-xs text-ink-muted">{t('Analyse du VPS en cours…')}</p> : null}
+                  {state?.error ? <p className="mt-2 break-words text-xs text-rose-300">{t(state.error)}</p> : null}
                   {state?.result ? (
                     <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
                       {state.result.checks.map((c, idx) => (
                         <div key={`${c.label}-${idx}`} className="flex items-start gap-2 text-xs">
                           {c.status === 'ok' ? <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-400" /> : c.status === 'warn' ? <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-400" /> : <XCircle size={14} className="mt-0.5 shrink-0 text-rose-400" />}
                           <span className="min-w-0">
-                            <span className="font-medium text-ink-soft">{c.label}</span>
-                            {c.detail ? <span className="text-ink-muted"> — {c.detail}</span> : null}
+                            <span className="font-medium text-ink-soft">{t(c.label)}</span>
+                            {c.detail ? <span className="text-ink-muted"> — {t(c.detail)}</span> : null}
                           </span>
                         </div>
                       ))}
@@ -733,14 +808,14 @@ function InstallWizard({
                 setSimulate(v)
                 setConfirmed(false)
               }}
-              label="Mode simulation"
-              description="Affiche les étapes prévues dans le terminal sans exécuter aucune commande sur le VPS. Aucun contrôle SSH n’est nécessaire."
+              label={t('Mode simulation')}
+              description={t('Affiche les étapes prévues dans le terminal sans exécuter aucune commande sur le VPS. Aucun contrôle SSH n’est nécessaire.')}
             />
           </div>
           {!allPreflightOk && !anyPreflightLoading && !simulate ? (
-            <p className="mt-3 text-xs leading-relaxed text-amber-300">Corrigez les points en erreur, choisissez un autre VPS, ou activez le mode simulation pour visualiser le plan sans rien exécuter.</p>
+            <p className="mt-3 text-xs leading-relaxed text-amber-300">{t('Corrigez les points en erreur, choisissez un autre VPS, ou activez le mode simulation pour visualiser le plan sans rien exécuter.')}</p>
           ) : null}
-          {simulate && !allPreflightOk ? <p className="mt-3 text-xs text-ink-muted">La simulation est autorisée même si la vérification n’est pas réussie.</p> : null}
+          {simulate && !allPreflightOk ? <p className="mt-3 text-xs text-ink-muted">{t('La simulation est autorisée même si la vérification n’est pas réussie.')}</p> : null}
         </div>
       ) : null}
 
@@ -748,16 +823,16 @@ function InstallWizard({
       {step === 6 ? (
         <div className="space-y-4">
           <div className="rounded-xl border border-line bg-panel/40 p-4">
-            <h3 className="mb-3 text-sm font-semibold text-ink">Récapitulatif</h3>
+            <h3 className="mb-3 text-sm font-semibold text-ink">{t('Récapitulatif')}</h3>
             <dl className="grid gap-x-6 gap-y-2.5 text-sm sm:grid-cols-2">
-              <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">Logiciel</dt><dd className="text-right font-medium text-ink">{software.name}</dd></div>
-              <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">Version</dt><dd className="text-right font-mono text-ink">{version}</dd></div>
-              <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">VPS cibles</dt><dd className="text-right font-medium text-ink">{selectedVps.map((id) => vpsList.find((v) => v.id === id)?.name ?? id).join(', ')}</dd></div>
+              <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">{t('Logiciel')}</dt><dd className="text-right font-medium text-ink">{software.name}</dd></div>
+              <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">{t('Version')}</dt><dd className="text-right font-medium text-ink">{localizeCatalogText(versions?.find((v) => v.value === version)?.label ?? version, language, t)}</dd></div>
+              <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-ink-muted">{t('VPS cibles')}</dt><dd className="text-right font-medium text-ink">{selectedVps.map((id) => vpsList.find((v) => v.id === id)?.name ?? id).join(', ')}</dd></div>
               {visibleFields.map((f) => {
                 const value = params[f.key] ?? ''
                 return (
                   <div key={f.key} className="flex justify-between gap-3 sm:col-span-2">
-                    <dt className="text-ink-muted">{f.label}</dt>
+                    <dt className="text-ink-muted">{t(f.label)}</dt>
                     <dd className="max-w-[60%] break-words text-right font-medium text-ink">{summaryValue(f, value)}</dd>
                   </div>
                 )
@@ -765,28 +840,44 @@ function InstallWizard({
             </dl>
           </div>
 
-          <div className={cn('flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed', simulate ? 'border-linehi bg-white/5 text-ink-soft' : 'border-amber-500/30 bg-amber-500/10 text-amber-100')}>
+          <div className={cn('flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed', simulate ? 'border-linehi bg-overlay/5 text-ink-soft' : 'border-amber-500/30 bg-amber-500/10 text-amber-100')}>
             {simulate ? <Info size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
             {simulate
-              ? 'Mode simulation : aucune commande ne sera exécutée sur les VPS. Le plan détaillé sera enregistré dans le terminal.'
-              : `Les commandes seront réellement exécutées sur ${selectedVps.length} VPS (installation de paquets, configuration de services, ouverture des ports applicatifs). Le pare-feu ne sera pas désactivé automatiquement.`}
+              ? t('Mode simulation : aucune commande ne sera exécutée sur les VPS. Le plan détaillé sera enregistré dans le terminal.')
+              : t('Les commandes seront réellement exécutées sur {count} VPS (installation de paquets, configuration de services, ouverture des ports applicatifs). Le pare-feu ne sera pas désactivé automatiquement.', { count: selectedVps.length })}
           </div>
 
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-panel/40 p-3.5">
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 h-4 w-4 accent-accent" />
             <span className="text-sm text-ink-soft">
-              Je confirme {simulate ? 'lancer la simulation' : "l’exécution réelle de l’installation"} de <strong className="text-ink">{software.name}</strong> sur <strong className="text-ink">{selectedVps.length} VPS</strong>.
+              {t('Je confirme')} {simulate ? t('lancer la simulation') : t('l’exécution réelle de l’installation')} {t('de')} <strong className="text-ink">{software.name}</strong> {t('sur')} <strong className="text-ink">{selectedVps.length} VPS</strong>.
             </span>
           </label>
 
-          {launchError ? <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">{launchError}</div> : null}
+          {launchError ? <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">{t(launchError)}</div> : null}
         </div>
       ) : null}
     </Modal>
+    <PterodactylNodeAssistant
+      open={nodeAssistantOpen}
+      onClose={() => setNodeAssistantOpen(false)}
+      defaultPanelUrl={params.panel_url}
+      defaultName={selectedVpsObj?.name}
+      defaultFqdn={selectedVpsObj?.domain || selectedVpsObj?.info?.publicIp || selectedVpsObj?.host || ''}
+      defaultAllocationIp={
+        selectedVpsObj?.info?.publicIp ||
+        (selectedVpsObj && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(selectedVpsObj.host) ? selectedVpsObj.host : '')
+      }
+      defaultMemoryMb={selectedVpsObj?.info?.ramTotalMb}
+      defaultDiskMb={selectedVpsObj?.info?.diskTotalGb ? Math.max(1024, Math.floor(selectedVpsObj.info.diskTotalGb * 1024)) : undefined}
+      onApply={applyNodeResult}
+    />
+    </>
   )
 }
 
 export function CatalogPage({ params, navigate, settings }: PageProps): JSX.Element {
+  const { t } = useI18n()
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -811,7 +902,7 @@ export function CatalogPage({ params, navigate, settings }: PageProps): JSX.Elem
     return list.filter((s) => {
       if (category !== 'all' && s.category !== category) return false
       if (!q) return true
-      return `${s.name} ${s.description} ${s.tag ?? ''} ${s.compatibility}`.toLowerCase().includes(q)
+      return `${s.name} ${t(s.description)} ${s.tag ? t(s.tag) : ''} ${t(s.compatibility)}`.toLowerCase().includes(q)
     })
   }, [catalog, category, query])
 
@@ -820,49 +911,53 @@ export function CatalogPage({ params, navigate, settings }: PageProps): JSX.Elem
   return (
     <div className="animate-fadeIn">
       <PageHeader
-        title="Catalogue"
-        description="Sélectionnez un panel ou un service, puis lancez une installation automatisée sur un ou plusieurs VPS. Seuls les logiciels disposant d’un module réel sont installables."
-        actions={<Badge tone="violet">{availableCount} installables · {(catalog?.length ?? 0) - availableCount} à venir</Badge>}
+        title={t('Catalogue')}
+        description={t('Sélectionnez un panel ou un service, puis lancez une installation automatisée sur un ou plusieurs VPS. Seuls les logiciels disposant d’un module réel sont installables.')}
+        actions={
+          <Badge tone="violet">
+            {t('{available} installables · {upcoming} à venir', { available: availableCount, upcoming: (catalog?.length ?? 0) - availableCount })}
+          </Badge>
+        }
       />
 
       <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="relative w-full lg:max-w-sm">
           <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher un logiciel…" className="pl-10" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Rechercher un logiciel…')} className="pl-10" />
         </div>
         <div className="flex flex-wrap gap-1.5">
           <button
             onClick={() => setCategory('all')}
-            className={cn('rounded-full border px-3 py-1.5 text-xs font-semibold transition', category === 'all' ? 'border-accent/50 bg-accent/15 text-white' : 'border-line bg-card/60 text-ink-muted hover:text-ink')}
+            className={cn('rounded-full border px-3 py-1.5 text-xs font-semibold transition', category === 'all' ? 'border-accent/50 bg-accent/15 text-ink' : 'border-line bg-card/60 text-ink-muted hover:text-ink')}
           >
-            Tous
+            {t('Tous')}
           </button>
           {CATEGORY_ORDER.map((c) => (
             <button
               key={c}
               onClick={() => setCategory(c)}
-              className={cn('rounded-full border px-3 py-1.5 text-xs font-semibold transition', category === c ? 'border-accent/50 bg-accent/15 text-white' : 'border-line bg-card/60 text-ink-muted hover:text-ink')}
+              className={cn('rounded-full border px-3 py-1.5 text-xs font-semibold transition', category === c ? 'border-accent/50 bg-accent/15 text-ink' : 'border-line bg-card/60 text-ink-muted hover:text-ink')}
             >
-              {CATEGORY_LABELS[c]}
+              {t(CATEGORY_LABELS[c])}
             </button>
           ))}
         </div>
       </div>
 
-      {error ? <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</div> : null}
+      {error ? <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{t(error)}</div> : null}
 
       {!catalog ? (
         <div className="flex h-48 items-center justify-center"><Spinner size={24} /></div>
       ) : filtered.length === 0 ? (
-        <EmptyState icon={<Boxes size={20} />} title="Aucun logiciel trouvé" description="Modifiez votre recherche ou choisissez une autre catégorie." />
+        <EmptyState icon={<Boxes size={20} />} title={t('Aucun logiciel trouvé')} description={t('Modifiez votre recherche ou choisissez une autre catégorie.')} />
       ) : (
         <div className="space-y-8">
           {CATEGORY_ORDER.filter((c) => filtered.some((s) => s.category === c)).map((cat) => (
             <section key={cat}>
               <div className="mb-3 flex items-center gap-3">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-ink-soft">{CATEGORY_LABELS[cat]}</h2>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-ink-soft">{t(CATEGORY_LABELS[cat])}</h2>
                 <span className="h-px flex-1 bg-line" />
-                <span className="text-[11px] text-ink-faint">{filtered.filter((s) => s.category === cat).length} logiciel(s)</span>
+                <span className="text-[11px] text-ink-faint">{t('{count} logiciel(s)', { count: filtered.filter((s) => s.category === cat).length })}</span>
               </div>
               <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
                 {filtered
@@ -875,39 +970,39 @@ export function CatalogPage({ params, navigate, settings }: PageProps): JSX.Elem
                           <div className="flex items-start justify-between gap-2">
                             <h3 className="text-[15px] font-semibold leading-snug text-ink">{s.name}</h3>
                             <Badge tone={s.status === 'available' ? 'green' : 'gray'} dot>
-                              {s.status === 'available' ? 'Disponible' : 'À venir'}
+                              {s.status === 'available' ? t('Disponible') : t('À venir')}
                             </Badge>
                           </div>
-                          {s.tag ? <p className="mt-0.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">{s.tag}</p> : null}
+                          {s.tag ? <p className="mt-0.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">{t(s.tag)}</p> : null}
                         </div>
                       </div>
 
-                      <p className="mt-3 flex-1 text-xs leading-relaxed text-ink-muted">{s.description}</p>
+                      <p className="mt-3 flex-1 text-xs leading-relaxed text-ink-muted">{t(s.description)}</p>
 
                       <div className="mt-3 space-y-1.5 rounded-xl border border-line bg-panel/40 p-3 text-[11px] leading-relaxed">
                         <p className="flex items-start gap-1.5 text-ink-soft">
                           <Monitor size={12} className="mt-0.5 shrink-0 text-ink-muted" />
-                          {s.compatibility}
+                          {t(s.compatibility)}
                         </p>
                         {s.prerequisites.slice(0, 3).map((p) => (
                           <p key={p} className="flex items-start gap-1.5 text-ink-muted">
                             <span className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-accent-soft" />
-                            {p}
+                            {t(p)}
                           </p>
                         ))}
                       </div>
 
                       <div className="mt-4 flex items-center justify-between gap-2">
                         <a href={s.docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted transition hover:text-ink">
-                          <BookOpen size={14} /> Documentation
+                          <BookOpen size={14} /> {t('Documentation')}
                         </a>
                         {s.status === 'available' ? (
                           <Button size="sm" icon={<Rocket size={14} />} onClick={() => setWizard(s)}>
-                            Installer
+                            {t('Installer')}
                           </Button>
                         ) : (
                           <Button size="sm" variant="secondary" disabled>
-                            À venir
+                            {t('À venir')}
                           </Button>
                         )}
                       </div>

@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import { all, get, run, flush } from '../database/db'
 import { addActivity, audit } from '../security/audit'
 import { emitEvent } from '../ipc/events'
+import { createNotification, backupScheduleNotificationKey } from '../monitoring/notificationService'
 import { getVps } from '../ssh/vpsService'
 import { validateLabel } from '@shared/validators'
 import { BACKUP_PRESETS, createBackup } from './backupService'
@@ -262,6 +263,16 @@ async function executeSchedule(row: BackupScheduleRow): Promise<BackupSchedule> 
     )
     audit('backup.schedule.failed', `Planification « ${row.label} » invalide (${row.vps_name})`)
     addActivity('backup', 'error', `Sauvegarde planifiée « ${row.label} » désactivée : ${failure}`, row.vps_id, row.vps_name)
+    createNotification({
+      kind: 'backup',
+      level: 'error',
+      title: 'Sauvegarde en échec',
+      message: `La sauvegarde planifiée « ${row.label} » a été désactivée sur « ${row.vps_name} » : ${failure}`,
+      targetKey: `backup:${row.id}`,
+      vpsId: row.vps_id,
+      vpsName: row.vps_name,
+      dedupKey: backupScheduleNotificationKey(row.id, now.toISOString())
+    })
     emitEvent({ type: 'activity' })
     flush()
     throw new Error(failure)
@@ -273,7 +284,7 @@ async function executeSchedule(row: BackupScheduleRow): Promise<BackupSchedule> 
   let failure = ''
   try {
     const includes = parseIncludes(row.includes_json)
-    const backup = await createBackup({ vpsId: row.vps_id, label: row.label, includes })
+    const backup = await createBackup({ vpsId: row.vps_id, label: row.label, includes }, { notifyFailure: false })
     backupId = backup.id
     succeeded = true
   } catch (err) {
@@ -309,6 +320,16 @@ async function executeSchedule(row: BackupScheduleRow): Promise<BackupSchedule> 
       row.vps_id,
       vpsName
     )
+    createNotification({
+      kind: 'backup',
+      level: 'error',
+      title: 'Sauvegarde en échec',
+      message: `La sauvegarde planifiée « ${row.label} » a échoué sur « ${vpsName} » : ${failure}`,
+      targetKey: `backup:${row.id}`,
+      vpsId: row.vps_id,
+      vpsName,
+      dedupKey: backupScheduleNotificationKey(row.id, finishedAt.toISOString())
+    })
     emitEvent({ type: 'activity' })
   }
   flush()

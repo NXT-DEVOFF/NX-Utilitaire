@@ -35,6 +35,7 @@ const SAMPLE_VERSION: Record<string, string> = {
   caddy: 'stable',
   apache: 'distro',
   watchtower: 'latest',
+  dockge: 'stable',
   netdata: 'stable',
   beszel: 'latest',
   nextcloud: 'latest',
@@ -43,7 +44,9 @@ const SAMPLE_VERSION: Record<string, string> = {
   'cloudflare-tunnel': 'latest',
   silo: 'RELEASE.2026-12-16T00-00-00Z',
   gitea: 'latest',
-  gitlab: 'latest'
+  gitlab: 'latest',
+  jellyfin: 'latest',
+  n8n: 'latest'
 }
 
 const SAMPLE_OVERRIDES: Record<string, string> = {
@@ -76,11 +79,12 @@ const SAMPLE_OVERRIDES: Record<string, string> = {
   public_url: 'https://vault.example.com'
 }
 
-function dummyCtx(params: Record<string, string>, version: string): InstallerContext {
+function dummyCtx(params: Record<string, string>, version: string, fromVersion?: string): InstallerContext {
   return {
     vps: { id: 'vps-1', name: 'VPS Test', host: '203.0.113.10', port: 22, username: 'root', domain: params.domain ?? '' },
     params,
     version,
+    ...(fromVersion ? { fromVersion } : {}),
     isSimulation: false,
     exec: async () => {
       throw new Error('SSH non disponible dans les tests unitaires')
@@ -206,6 +210,7 @@ describe('Plans d’installation', () => {
     expect(script).toContain('systemctl enable --now php8.3-fpm cron')
     expect(script).toContain('runuser -u www-data -- php8.3 artisan')
     expect(script).toContain('ExecStart=/usr/bin/php8.3 /var/www/pterodactyl/artisan')
+    expect(script).toContain('location ^~ /assets/')
     expect(script).not.toContain('sudo -u www-data')
     expect(script).not.toContain('ppa:ondrej/php')
   })
@@ -217,6 +222,110 @@ describe('Plans d’installation', () => {
     const plan = await installer.generatePlan(dummyCtx(params, 'v2.0.0'))
     expect(plan.steps.some((s) => s.id === 'ssl')).toBe(false)
     expect(plan.steps.map((s) => s.script).join('\n')).not.toContain('certbot --nginx')
+  })
+
+  it('Pterodactyl : mise à jour 1.x → 2.x officielle avec sauvegarde, validation et vérification', async () => {
+    const installer = getInstaller('pterodactyl')
+    const steps = await installer.update!(dummyCtx(sampleParams('pterodactyl'), 'v2.0.0', 'v1.15.3'))
+    expect(steps.map((s) => s.id)).toEqual(['backup', 'update', 'restart'])
+    const [backup, update, restart] = steps
+    // Sauvegarde : dump SQL, .env et fichiers dans /var/backups/nx-utilitaire, vérifiée avant de continuer.
+    expect(backup.script).toContain('mariadb-dump --single-transaction --routines --triggers panel')
+    expect(backup.script).toContain('BACKUP_DIR="/var/backups/nx-utilitaire"')
+    expect(backup.script).toContain('ARCHIVE="$BACKUP_DIR/pterodactyl-panel-$STAMP.tar.gz"')
+    expect(backup.script).toContain('panel-files.tar.gz')
+    expect(backup.script).toContain('panel.env')
+    expect(backup.script).toContain('umask 077')
+    expect(backup.verify).toContain('panel.sql')
+    // Mise à jour majeure : nouveau répertoire, .env conservé, migration, bascule, ancienne version gardée.
+    expect(update.env).toEqual({ NX_VERSION: 'v2.0.0' })
+    expect(update.script).toContain('pterodactyl/panel/releases/download/$NX_VERSION/panel.tar.gz')
+    expect(update.script).toContain("'version'")
+    expect(update.script).toContain('ARCHIVE_VERSION')
+    expect(update.script).toContain('php8.3 -m 2>/dev/null | grep -qix intl')
+    expect(update.script).toContain('CURRENT_VERSION=')
+    expect(update.script).toContain('version_compare($argv[1], "1.12.0", ">=")')
+    expect(update.script).toContain('/var/www/pterodactyl-2.0')
+    expect(update.script).toContain('cp -p "$PANEL_DIR/.env" "$NEW_DIR/.env"')
+    expect(update.script).toContain('composer install --no-dev --optimize-autoloader --no-interaction')
+    expect(update.script).toContain('artisan migrate --force')
+    expect(update.script).toContain('artisan db:seed --force')
+    expect(update.script).toContain('mv "$PANEL_DIR" "$OLD_DIR"')
+    expect(update.script).toContain('mv "$NEW_DIR" "$PANEL_DIR"')
+    expect(update.script).toContain('mariadb panel < "$RST/panel.sql"')
+    expect(update.verify).toContain('ACTUAL')
+    // Redémarrage : bloc /assets/, sortie de maintenance, redémarrage et contrôles.
+    expect(restart.env).toEqual({ NX_VERSION: 'v2.0.0' })
+    expect(restart.script).toContain('location ^~ /assets/')
+    expect(restart.script).toContain('try_files $uri =404;')
+    expect(restart.script).toContain('artisan optimize:clear || true')
+    expect(restart.script).toContain('artisan up || fail_restart')
+    expect(restart.script).toContain('systemctl restart php8.3-fpm || fail_restart')
+    expect(restart.script).toContain('systemctl restart pteroq.service || fail_restart')
+    // Échec de redémarrage : retour arrière automatique (fichiers, base et configuration Nginx) puis ancienne version remise en ligne.
+    expect(restart.script).toContain('FROM_VERSION="1.15.3"')
+    expect(restart.script).toContain('MAJOR_UPGRADE="1"')
+    expect(restart.script).toContain("trap 'fail_restart")
+    expect(restart.script).toContain('panel-files.tar.gz')
+    expect(restart.script).toContain('DROP DATABASE IF EXISTS panel; CREATE DATABASE panel')
+    expect(restart.script).toContain('nx-ptero-nginx-bak')
+    expect(restart.script).toContain('RESTORED_DB=1')
+    expect(restart.script).toContain('Fichiers Pterodactyl $FROM_VERSION restaurés depuis la sauvegarde')
+    expect(restart.script).toContain('Pterodactyl $FROM_VERSION remis en ligne après échec du redémarrage')
+    expect(restart.script).toContain('Restauration automatique incomplète après l’échec du redémarrage')
+    expect(update.script).toContain('DB_RESTORED=1')
+    expect(update.script).toContain('restauration de la base incomplète')
+    expect(restart.verify).toContain('systemctl is-active --quiet nginx php8.3-fpm mariadb redis-server pteroq')
+    expect(restart.verify).toContain('if [ "$ACTUAL" != "$TARGET" ]')
+    expect(restart.verify).toContain('https://panel.example.com/')
+    expect(restart.verify).toContain("grep -qi 'pterodactyl'")
+    for (const step of steps) {
+      bashSyntaxCheck(step.script, `pterodactyl:update:${step.id}`)
+      if (step.verify) bashSyntaxCheck(step.verify, `pterodactyl:update:${step.id}:verify`)
+    }
+  })
+
+  it('Pterodactyl : mise à jour 2.x → 2.x sur place, prérequis contrôlés avant maintenance', async () => {
+    const installer = getInstaller('pterodactyl')
+    const params = { ...sampleParams('pterodactyl'), access_mode: 'ip', domain: '', ssl: 'false', ssl_email: '' }
+    const steps = await installer.update!(dummyCtx(params, 'v2.0.1', 'v2.0.0'))
+    expect(steps.map((s) => s.id)).toEqual(['backup', 'update', 'restart'])
+    const update = steps[1]
+    expect(update.env).toEqual({ NX_VERSION: 'v2.0.1' })
+    expect(update.script).toContain('composer check-platform-reqs --no-dev')
+    expect(update.script).toContain('cp -a "$WORK/new/." "$PANEL_DIR/"')
+    expect(update.script).toContain('artisan migrate --seed --force')
+    expect(update.script).toContain('artisan queue:restart')
+    expect(update.script).toContain('fail_rollback')
+    expect(update.script).toContain('DROP DATABASE IF EXISTS panel; CREATE DATABASE panel')
+    expect(update.script).toContain('panel-files.tar.gz')
+    expect(update.script).not.toContain('fail_online')
+    expect(update.script).not.toContain('/var/www/pterodactyl-2.0')
+    expect(steps[2].script).toContain('FROM_VERSION="2.0.0"')
+    expect(steps[2].script).toContain('MAJOR_UPGRADE="0"')
+    expect(steps[2].script).toContain('fail_restart')
+    expect(steps[2].script).toContain('panel-files.tar.gz')
+    expect(steps[2].script).toContain('nx-ptero-nginx-bak')
+    expect(steps[2].script).toContain('RESTORED_DB=1')
+    expect(steps[2].script).toContain('if [ "$MAJOR_UPGRADE" = "1" ]; then')
+    expect(steps[2].verify).toContain('http://127.0.0.1/')
+    for (const step of steps) {
+      bashSyntaxCheck(step.script, `pterodactyl:update:${step.id}`)
+      if (step.verify) bashSyntaxCheck(step.verify, `pterodactyl:update:${step.id}:verify`)
+    }
+  })
+
+  it('Pterodactyl : refuse une cible invalide, antérieure, identique ou un saut de version non pris en charge', async () => {
+    const installer = getInstaller('pterodactyl')
+    const params = sampleParams('pterodactyl')
+    const run = (version: string, fromVersion?: string) => installer.update!(dummyCtx(params, version, fromVersion))
+    await expect(run('latest', 'v2.0.0')).rejects.toThrow(/cible invalide/)
+    await expect(run('2.0.1', 'v2.0.0')).rejects.toThrow(/cible invalide/)
+    await expect(run('v2.0.0', undefined)).rejects.toThrow(/Version installée/)
+    await expect(run('v2.0.0', 'v2.0.0')).rejects.toThrow(/plus récente/)
+    await expect(run('v1.15.2', 'v1.15.3')).rejects.toThrow(/plus récente/)
+    await expect(run('v2.0.0', 'v1.11.11')).rejects.toThrow(/1\.12\.0/)
+    await expect(run('v3.0.0', 'v2.0.0')).rejects.toThrow(/Saut de version majeure/)
   })
 
   it('FeatherPanel : voie Docker officielle (Compose de la branche main, .env documenté, port 4831)', async () => {
@@ -432,6 +541,7 @@ describe('Plans d’installation', () => {
       'featherpanel',
       'traefik',
       'watchtower',
+      'dockge',
       'netdata',
       'beszel',
       'nextcloud',
@@ -439,7 +549,9 @@ describe('Plans d’installation', () => {
       'cloudflare-tunnel',
       'silo',
       'gitea',
-      'gitlab'
+      'gitlab',
+      'jellyfin',
+      'n8n'
     ]) {
       const installer = getInstaller(id)
       expect(typeof installer.uninstall).toBe('function')
@@ -546,8 +658,8 @@ describe('Plans d’installation', () => {
     expect(wings[0].script).toContain('wings_linux_${WARCH}')
     expect(wings[0].script).toContain('systemctl restart wings.service')
     expect(wings[0].script).not.toContain('wings configure')
-    // Les 12 piles Docker Compose éligibles utilisent la mise à jour générique (pull + recréation, volumes conservés).
-    const composeIds = ['beszel', 'cloudflare-tunnel', 'gitea', 'grafana', 'netdata', 'nginx-proxy-manager', 'portainer', 'prometheus', 'traefik', 'uptime-kuma', 'vaultwarden', 'watchtower']
+    // Les 15 piles Docker Compose éligibles utilisent la mise à jour générique (pull + recréation, volumes conservés).
+    const composeIds = ['beszel', 'cloudflare-tunnel', 'dockge', 'gitea', 'grafana', 'jellyfin', 'n8n', 'netdata', 'nginx-proxy-manager', 'portainer', 'prometheus', 'traefik', 'uptime-kuma', 'vaultwarden', 'watchtower']
     for (const id of composeIds) {
       const plan = await getInstaller(id).generatePlan(dummyCtx(sampleParams(id), SAMPLE_VERSION[id]))
       expect(plan.meta.composeDir, `${id} utilise Docker Compose`).toBeTruthy()
@@ -559,7 +671,7 @@ describe('Plans d’installation', () => {
       expect(plan.meta.composeDir, `${id} utilise Docker Compose`).toBeTruthy()
       expect(getInstaller(id).update, `${id} n’a pas de mise à jour générique`).toBeUndefined()
     }
-    for (const id of ['mariadb', 'mysql', 'postgresql', 'pterodactyl', 'docker', 'docker-compose', 'nginx', 'apache', 'redis', 'caddy', 'wireguard']) {
+    for (const id of ['mariadb', 'mysql', 'postgresql', 'docker', 'docker-compose', 'nginx', 'apache', 'redis', 'caddy', 'wireguard']) {
       expect(getInstaller(id).update, `${id} reste en mise à jour manuelle`).toBeUndefined()
     }
     const composeSteps = composeUpdateSteps('/opt/grafana')
@@ -576,6 +688,48 @@ describe('Plans d’installation', () => {
       if (step.verify) bashSyntaxCheck(step.verify, `compose:update:${step.id}:verify`)
     }
   }, 60000)
+
+  it('Dockge, Jellyfin et n8n : images officielles, ports, santé et accès par domaine', async () => {
+    const cases = [
+      { id: 'dockge', dir: '/opt/dockge', image: 'louislam/dockge:1', internal: '5001', health: '/', title: 'Déploiement de Dockge (Docker Compose)' },
+      { id: 'jellyfin', dir: '/opt/jellyfin', image: 'jellyfin/jellyfin:latest', internal: '8096', health: '/health', title: 'Déploiement de Jellyfin (Docker Compose)' },
+      { id: 'n8n', dir: '/opt/n8n', image: 'docker.n8n.io/n8nio/n8n:latest', internal: '5678', health: '/healthz', title: 'Déploiement de n8n (Docker Compose)' }
+    ]
+    for (const c of cases) {
+      const base = sampleParams(c.id)
+      const ipPlan = await getInstaller(c.id).generatePlan(dummyCtx(base, SAMPLE_VERSION[c.id]))
+      expect(ipPlan.meta.composeDir).toBe(c.dir)
+      expect(ipPlan.steps.map((s) => s.title)).toContain(c.title)
+      const deploy = ipPlan.steps.find((s) => s.id === 'deploy')!
+      expect(deploy.script).toContain(`image: ${c.image}`)
+      expect(deploy.script).toContain(`\${NX_BIND_IP}:\${NX_PORT}:${c.internal}`)
+      expect(deploy.env?.NX_BIND_IP).toBe('0.0.0.0')
+      expect(ipPlan.steps.find((s) => s.id === 'verify')!.script).toContain(c.health)
+      const domainParams = { ...base, access_mode: 'domain', domain: `${c.id}.example.test`, ssl: 'true', ssl_email: 'admin@example.com' }
+      const domainPlan = await getInstaller(c.id).generatePlan(dummyCtx(domainParams, SAMPLE_VERSION[c.id]))
+      expect(domainPlan.steps.find((s) => s.id === 'deploy')!.env?.NX_BIND_IP).toBe('127.0.0.1')
+      expect(domainPlan.steps.map((s) => s.id)).toEqual(expect.arrayContaining(['proxy', 'ssl', 'web']))
+      const uninstall = await getInstaller(c.id).uninstall!(dummyCtx(domainParams, SAMPLE_VERSION[c.id]))
+      expect(uninstall.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx'])
+      if (c.id === 'dockge') {
+        expect(uninstall[0].script).toContain("rm -rf '/opt/dockge'")
+        expect(uninstall[0].script).not.toContain('/opt/stacks')
+      }
+      const healthyStdout = c.id === 'jellyfin' || c.id === 'n8n' ? 'RUNNING=1\nHCODES=200\nHTTP=200\n' : 'RUNNING=1\nHTTP=200\n'
+      const healthy = await getInstaller(c.id).verifyInstallation({ ...dummyCtx(base, SAMPLE_VERSION[c.id]), exec: async () => ({ code: 0, stdout: healthyStdout, stderr: '' }) })
+      expect(healthy.ok, c.id).toBe(true)
+      const broken = await getInstaller(c.id).verifyInstallation({ ...dummyCtx(base, SAMPLE_VERSION[c.id]), exec: async () => ({ code: 0, stdout: 'RUNNING=0\nHTTP=000\n', stderr: '' }) })
+      expect(broken.ok, c.id).toBe(false)
+    }
+    const n8nDomain = { ...sampleParams('n8n'), access_mode: 'domain', domain: 'n8n.example.test', ssl: 'true', ssl_email: 'admin@example.com' }
+    const domainEnv = (await getInstaller('n8n').generatePlan(dummyCtx(n8nDomain, 'latest'))).steps.find((s) => s.id === 'deploy')!.env!
+    expect(domainEnv.NX_N8N_HOST).toBe('n8n.example.test')
+    expect(domainEnv.NX_N8N_PROTOCOL).toBe('https')
+    expect(domainEnv.NX_N8N_SECURE_COOKIE).toBe('true')
+    const ipEnv = (await getInstaller('n8n').generatePlan(dummyCtx(sampleParams('n8n'), 'latest'))).steps.find((s) => s.id === 'deploy')!.env!
+    expect(ipEnv.NX_N8N_PROTOCOL).toBe('http')
+    expect(ipEnv.NX_N8N_SECURE_COOKIE).toBe('false')
+  })
 
   it('chaque variable NX_* utilisée par une étape est fournie par un paramètre, NX_VERSION ou step.env', async () => {
     // Les scripts distants tournent avec `set -u` : une variable NX_* non fournie fait échouer le déploiement.
@@ -687,6 +841,28 @@ describe('Vérifications finales (verifyInstallation)', () => {
     // Réponse absente : jamais de succès par défaut.
     const missing = await run(base)
     expect(missing.ok).toBe(false)
+  })
+
+  it('Pterodactyl : la vérification finale contrôle la version réelle du panel et détecte un écart', async () => {
+    const installer = getInstaller('pterodactyl')
+    const params = sampleParams('pterodactyl')
+    const base = 'UNITS=active,active,active,active,active\nVERSION=Laravel Framework 12.0.0\n'
+    const run = (panel: string) =>
+      installer.verifyInstallation!({
+        ...dummyCtx(params, 'v2.0.0'),
+        exec: async () => ({ code: 0, stdout: `${base}PANEL=${panel}\nHTTP=200\nCRON=ok\n`, stderr: '' })
+      })
+    const ok = await run('2.0.0')
+    expect(ok.ok).toBe(true)
+    expect(ok.version).toBe('v2.0.0')
+    expect(ok.checks.find((c) => c.label === 'Version du panel')?.status).toBe('ok')
+    const mismatch = await run('1.15.3')
+    expect(mismatch.ok).toBe(false)
+    expect(mismatch.checks.find((c) => c.label === 'Version du panel')?.status).toBe('error')
+    expect(mismatch.checks.find((c) => c.label === 'Version du panel')?.detail).toContain('1.15.3')
+    const missing = await run('')
+    expect(missing.ok).toBe(false)
+    expect(missing.checks.find((c) => c.label === 'Version du panel')?.status).toBe('error')
   })
 
   it('Redis : la vérification finale lit requirepass dans redis.conf et n’expose jamais le mot de passe', async () => {

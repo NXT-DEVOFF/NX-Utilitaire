@@ -51,11 +51,12 @@ function acquireServiceOp(installationId: string): void {
   activeServiceOps.add(installationId)
 }
 
-function makeServiceCtx(vps: Vps, params: Record<string, string>, version: string, exec: InstallerContext['exec']): InstallerContext {
+function makeServiceCtx(vps: Vps, params: Record<string, string>, version: string, exec: InstallerContext['exec'], fromVersion?: string): InstallerContext {
   return {
     vps: { id: vps.id, name: vps.name, host: vps.host, port: vps.port, username: vps.username, domain: params.domain || vps.domain || '' },
     params,
     version,
+    ...(fromVersion ? { fromVersion } : {}),
     isSimulation: false,
     exec
   }
@@ -139,7 +140,7 @@ async function liveStatus(row: InstallationRow & { meta: InstallerMeta }): Promi
       const lines = res.stdout
         .split('\n')
         .map((l) => l.trim())
-        .filter((l) => l && !/^no configuration file provided|^open |^permission denied/i.test(l))
+        .filter((l) => l && !/^no configuration file provided|^compose file .* is invalid|^open |^permission denied/i.test(l))
       const running = lines.filter((l) => /running/i.test(l)).length
       const state: ServiceStatus = running === 0 ? 'stopped' : running === lines.length ? 'running' : 'partial'
       return { status: state, detail: lines.length ? lines.join(' ; ') : 'Aucun conteneur trouvé.' }
@@ -298,7 +299,7 @@ async function updateServiceUnlocked(installationId: string): Promise<ServiceInf
   const installer = getInstaller(row.installer_id)
   const kind = serviceUpdateKind(row.meta, installer)
   if (kind === 'none') {
-    throw new Error('La mise à jour n’est pas prise en charge pour ce logiciel (base de données, Pterodactyl, paquet système ou Docker).')
+    throw new Error('La mise à jour n’est pas prise en charge pour ce logiciel (base de données, paquet système ou Docker).')
   }
   const params = parseJson<Record<string, string>>(decryptSecret(row.params_enc) || '{}', {})
   const mergedParams = { ...params, ...row.publicParams }
@@ -314,7 +315,7 @@ async function updateServiceUnlocked(installationId: string): Promise<ServiceInf
     if (!hasNewerVersion(installed, latest)) throw new Error(`Ce service est déjà à jour (version ${installed}).`)
     targetVersion = latest
     vps = getVps(row.vps_id)
-    const ctx = makeServiceCtx(vps, mergedParams, targetVersion, unavailableExec)
+    const ctx = makeServiceCtx(vps, mergedParams, targetVersion, unavailableExec, installed)
     steps = await installer.update(ctx)
   } else {
     const dir = row.meta.composeDir

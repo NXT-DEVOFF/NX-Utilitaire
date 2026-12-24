@@ -1,0 +1,168 @@
+const backups: Record<string, string> = {
+  'Archive créée sur le VPS. Téléchargez-la pour la conserver hors du serveur.':
+    'Archive created on the VPS. Download it to keep a copy off the server.',
+  'Échec de vérification après téléchargement : empreinte différente. Fichier local supprimé.':
+    'Verification failed after download: hash mismatch. Local file deleted.',
+  'Archive téléchargée et empreinte SHA-256 vérifiée.': 'Archive downloaded and SHA-256 hash verified.',
+  'Intégrité vérifiée sur le VPS (SHA-256 identique).': 'Integrity verified on the VPS (matching SHA-256).',
+  'Archive distante absente ou empreinte différente.': 'Remote archive missing or hash mismatch.',
+  'La copie locale est corrompue (SHA-256 différent de l’archive distante).':
+    'The local copy is corrupted (SHA-256 differs from the remote archive).',
+  'Intégrité vérifiée sur le VPS et sur la copie locale (SHA-256 identiques).':
+    'Integrity verified on the VPS and on the local copy (matching SHA-256).',
+  // Presets (Backups page)
+  'Configurations système (/etc)': 'System configurations (/etc)',
+  'Nginx, PHP, services, cron…': 'Nginx, PHP, services, cron…',
+  'Sites web (/var/www)': 'Websites (/var/www)',
+  'Panels et sites hébergés': 'Panels and hosted websites',
+  'Services Docker Compose (/opt)': 'Docker Compose services (/opt)',
+  'Compose, configurations, données locales': 'Compose files, configurations, local data',
+  'Volumes Docker (/var/lib/docker/volumes)': 'Docker volumes (/var/lib/docker/volumes)',
+  'Peut être volumineux': 'May be large',
+  'Bases de données (dump MariaDB/MySQL)': 'Databases (MariaDB/MySQL dump)',
+  'Toutes les bases, compressées': 'All databases, compressed',
+  'Configurations système': 'System configurations',
+  'Sites web': 'Websites',
+  'Services Docker Compose': 'Docker Compose services',
+  'Volumes Docker': 'Docker volumes',
+  'Bases de données': 'Databases',
+
+  // Backup statuses
+  'Sur le VPS': 'On VPS',
+  Téléchargée: 'Downloaded',
+  Vérifiée: 'Verified',
+  Échec: 'Failed',
+
+  // Backups page
+  Sauvegardes: 'Backups',
+  'Sauvegardez les configurations, fichiers des panels, volumes Docker et bases de données de vos VPS. Les archives sont créées sur le serveur puis téléchargeables avec vérification d’intégrité SHA-256.':
+    'Back up the configurations, panel files, Docker volumes and databases of your VPS. Archives are created on the server and can then be downloaded with SHA-256 integrity verification.',
+  'Ouverture impossible': 'Unable to open',
+  'Dossier local': 'Local folder',
+  Rafraîchir: 'Refresh',
+  'Nouvelle sauvegarde': 'New backup',
+  'Chargement des sauvegardes impossible': 'Unable to load backups',
+  'Choisissez un VPS.': 'Select a VPS.',
+  'Sélectionnez au moins un élément à sauvegarder.': 'Select at least one item to back up.',
+  'Sauvegarde créée': 'Backup created',
+  '{size} archivés sur « {vps} ». Téléchargez-la pour en garder une copie locale.':
+    '{size} archived on “{vps}”. Download it to keep a local copy.',
+  'Sauvegarde téléchargée': 'Backup downloaded',
+  'Empreinte SHA-256 vérifiée. Copie locale enregistrée dans le répertoire des sauvegardes.':
+    'SHA-256 fingerprint verified. Local copy saved in the backups directory.',
+  'Téléchargement impossible': 'Unable to download',
+  'Intégrité vérifiée': 'Integrity verified',
+  'Intégrité compromise': 'Integrity compromised',
+  'Vérification impossible': 'Unable to verify',
+  'Sauvegarde supprimée': 'Backup deleted',
+  'L’archive distante et la copie locale éventuelle ont été supprimées.': 'The remote archive and any local copy were deleted.',
+  'Suppression impossible': 'Unable to delete',
+  'Aucune sauvegarde': 'No backups',
+  'Créez une première sauvegarde manuelle d’un VPS ou une planification automatique : configurations système, sites, services Docker, volumes et bases de données.':
+    'Create a first manual backup of a VPS or an automatic schedule: system configurations, websites, Docker services, volumes and databases.',
+  Sauvegarde: 'Backup',
+  Date: 'Date',
+  Taille: 'Size',
+  Statut: 'Status',
+  Actions: 'Actions',
+  'Empreinte SHA-256 copiée': 'SHA-256 fingerprint copied',
+  'Copier l’empreinte : {hash}': 'Copy fingerprint: {hash}',
+  'Local : {name}': 'Local: {name}',
+  Télécharger: 'Download',
+  Vérifier: 'Verify',
+  Supprimer: 'Delete',
+  'Comment ça marche': 'How it works',
+  'L’archive': 'The',
+  'est créée sur le VPS dans': 'archive is created on the VPS in',
+  '(connexion chiffrée SSH, droits root via sudo).': '(encrypted SSH connection, root rights via sudo).',
+  'Le dump des bases utilise': 'The database dump uses',
+  avec: 'with',
+  'Le téléchargement copie l’archive dans votre répertoire local et vérifie son empreinte SHA-256.':
+    'Downloading copies the archive to your local directory and verifies its SHA-256 fingerprint.',
+  '« Vérifier » recalcule l’empreinte sur le VPS et sur la copie locale si elle existe.':
+    '“Verify” recomputes the fingerprint on the VPS and on the local copy if it exists.',
+  'Les sauvegardes planifiées sont lancées par l’application (vérification chaque minute) tant qu’elle est ouverte ; le résultat et la prochaine date s’affichent dans la planification.':
+    'Scheduled backups are started by the application (checked every minute) while it is open; the result and next run date are shown in the schedule.',
+  'Une archive sera créée sur le VPS cible. Le VPS doit être joignable en SSH (avec droits sudo ou root).':
+    'An archive will be created on the target VPS. The VPS must be reachable over SSH (with sudo or root rights).',
+  Annuler: 'Cancel',
+  'Sauvegarde en cours…': 'Backup in progress…',
+  'Créer la sauvegarde': 'Create backup',
+  'VPS cible': 'Target VPS',
+  '(en ligne)': '(online)',
+  '(installation en cours)': '(installation in progress)',
+  '(non connecté)': '(not connected)',
+  'Nom de la sauvegarde': 'Backup name',
+  'Avant mise à jour panel': 'Before panel update',
+  'Éléments à sauvegarder': 'Items to back up',
+  'Archivage en cours sur le VPS… Cette opération peut prendre plusieurs minutes selon la taille des données.':
+    'Archiving on the VPS… This may take several minutes depending on the amount of data.',
+  'Les archives contiennent des fichiers sensibles (clés, configurations) : elles restent sur votre VPS et votre poste, sans aucun envoi vers un service externe.':
+    'Archives contain sensitive files (keys, configurations): they stay on your VPS and your computer, with no upload to an external service.',
+  'Supprimer cette sauvegarde ?': 'Delete this backup?',
+  'sera supprimée du VPS et la copie locale éventuelle sera effacée. Cette action est irréversible.':
+    'will be deleted from the VPS and any local copy will be erased. This action is irreversible.',
+  'Supprimer définitivement': 'Delete permanently',
+
+  // Scheduled backups
+  'Sauvegarde planifiée': 'Scheduled backup',
+  'Chaque jour à {time}': 'Every day at {time}',
+  'Toutes les {hours} h': 'Every {hours} h',
+  'Chargement des planifications impossible': 'Unable to load schedules',
+  'Heure invalide (format attendu : HH:MM).': 'Invalid time (expected format: HH:MM).',
+  'Intervalle invalide (nombre entier de 1 à 168 heures).': 'Invalid interval (whole number from 1 to 168 hours).',
+  'Planification modifiée': 'Schedule updated',
+  'Planification créée': 'Schedule created',
+  'Prochaine exécution : {date}.': 'Next run: {date}.',
+  'La planification est désactivée.': 'The schedule is disabled.',
+  'Planification activée': 'Schedule enabled',
+  'Planification désactivée': 'Schedule disabled',
+  'Aucune sauvegarde automatique ne sera lancée pour cette planification.': 'No automatic backup will be started for this schedule.',
+  'Mise à jour impossible': 'Unable to update',
+  'Sauvegarde planifiée exécutée': 'Scheduled backup completed',
+  'Archive créée sur « {vps} » le {date}.': 'Archive created on “{vps}” on {date}.',
+  'Sauvegarde planifiée impossible': 'Scheduled backup failed',
+  'Planification supprimée': 'Schedule deleted',
+  'Les sauvegardes déjà créées sont conservées.': 'Existing backups are kept.',
+  'Sauvegardes planifiées': 'Scheduled backups',
+  'L’application lance ces sauvegardes tant qu’elle est ouverte (vérification chaque minute). Le poste doit rester allumé et l’application ouverte. Les archives restent sur le VPS : téléchargez-les depuis la liste ci-dessus.':
+    'The application starts these backups while it is open (checked every minute). This computer must stay on and the application open. Archives stay on the VPS: download them from the list above.',
+  'Nouvelle planification': 'New schedule',
+  'Aucune planification. Créez-en une pour sauvegarder automatiquement un VPS chaque jour ou à intervalle régulier.':
+    'No schedules. Create one to automatically back up a VPS every day or at a regular interval.',
+  Planification: 'Schedule',
+  Fréquence: 'Frequency',
+  'Prochaine exécution': 'Next run',
+  'Dernière exécution': 'Last run',
+  Désactivée: 'Disabled',
+  Réussie: 'Succeeded',
+  Échouée: 'Failed',
+  Jamais: 'Never',
+  Exécuter: 'Run now',
+  Désactiver: 'Disable',
+  Activer: 'Enable',
+  Modifier: 'Edit',
+  'Modifier la planification': 'Edit schedule',
+  'Une sauvegarde sera créée sur le VPS choisi aux horaires prévus, tant que l’application est ouverte.':
+    'A backup will be created on the selected VPS at the scheduled times while the application is open.',
+  Enregistrer: 'Save',
+  'Créer la planification': 'Create schedule',
+  Quotidienne: 'Daily',
+  'Toutes les N heures': 'Every N hours',
+  'Heure (fuseau du poste)': 'Time (computer time zone)',
+  'Intervalle (heures)': 'Interval (hours)',
+  'Nombre entier de 1 à 168 heures.': 'Whole number from 1 to 168 hours.',
+  'Planification active': 'Schedule enabled',
+  'Désactivez-la pour la conserver sans l’exécuter.': 'Disable it to keep it without running it.',
+  'L’heure quotidienne suit le fuseau horaire de ce poste.': 'The daily time follows this computer’s time zone.',
+  'L’intervalle est calculé à partir de l’heure locale de ce poste.': 'The interval is calculated from this computer’s local time.',
+  'Les sauvegardes automatiques ne sont pas téléchargées : l’archive reste sur le VPS.':
+    'Automatic backups are not downloaded: the archive stays on the VPS.',
+  'Supprimer cette planification ?': 'Delete this schedule?',
+  'La planification': 'The schedule',
+  'sera supprimée. Les sauvegardes déjà créées sont conservées et aucune nouvelle sauvegarde automatique ne sera lancée.':
+    'will be deleted. Existing backups are kept and no new automatic backup will be started.',
+  'Supprimer la planification': 'Delete schedule'
+}
+
+export default backups

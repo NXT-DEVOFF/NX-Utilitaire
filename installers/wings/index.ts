@@ -22,7 +22,7 @@ const fields: ParamField[] = [
     group: 'general',
     validate: 'numeric',
     placeholder: '1',
-    help: 'Dans le panel : Admin → Nodes → créez votre nœud, puis ouvrez-le. L’ID est affiché en haut de la fiche du nœud.'
+    help: 'Utilisez l’assistant « Créer le nœud dans le panel » à l’étape précédente, ou créez le nœud dans le panel (Admin → Nodes) : l’ID est affiché en haut de la fiche du nœud.'
   },
   {
     key: 'node_token',
@@ -31,7 +31,7 @@ const fields: ParamField[] = [
     secret: true,
     required: true,
     group: 'access',
-    help: 'Généré par le panel dans l’onglet « Configuration » du nœud (bouton de déploiement automatique). NX-UTILITAIRE n’invente jamais ce jeton.'
+    help: 'Généré par le panel pour le nœud (onglet « Configuration » ou assistant « Créer le nœud dans le panel »). NX-UTILITAIRE n’invente jamais ce jeton.'
   },
   {
     key: 'docker_network',

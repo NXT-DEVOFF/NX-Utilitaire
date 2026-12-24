@@ -37,7 +37,7 @@ vi.mock('../src/main/ssh/scriptRunner', async (importOriginal) => {
   }
 })
 
-import { initDatabase, closeDatabase, run } from '../src/main/database/db'
+import { initDatabase, closeDatabase, run, all } from '../src/main/database/db'
 import { initSettings } from '../src/main/services/settings'
 import { initAudit } from '../src/main/security/audit'
 import * as vpsService from '../src/main/ssh/vpsService'
@@ -64,6 +64,9 @@ beforeAll(async () => {
     theme: 'dark',
     notifications: true,
     simulationMode: false,
+    monitoringEnabled: true,
+    monitoringIntervalMin: 5,
+    certExpiryDays: 14,
     maxConcurrentSsh: 2,
     backupsDir,
     logsDir: path.join(tmp, 'logs'),
@@ -94,6 +97,7 @@ beforeEach(() => {
     fs.writeFileSync(local, ARCHIVE_CONTENT)
   })
   run('DELETE FROM backups')
+  run('DELETE FROM notifications')
   fs.rmSync(backupsDir, { recursive: true, force: true })
   fs.mkdirSync(backupsDir, { recursive: true })
 })
@@ -127,6 +131,18 @@ describe('Sauvegardes — parcours complet (SSH simulé)', () => {
     vi.mocked(runVpsScript).mockResolvedValue({ code: 1, stdout: '', stderr: 'ligne 1\nRien à sauvegarder : chemins absents.' })
     await expect(backups.createBackup({ vpsId, label: 'Sauvegarde test', includes: ['etc'] })).rejects.toThrow(/Sauvegarde échouée.*Rien à sauvegarder/)
     expect(backups.listBackups()).toEqual([])
+    // A manual failure creates a persistent alert even though no backup record exists.
+    const alerts = all<{ kind: string; level: string; title: string; message: string; target_key: string; dedup_key: string }>(
+      'SELECT * FROM notifications WHERE target_key = ?',
+      [`backup-manual:${vpsId}`]
+    )
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].kind).toBe('backup')
+    expect(alerts[0].level).toBe('error')
+    expect(alerts[0].title).toBe('Sauvegarde en échec')
+    expect(alerts[0].message).toContain('Sauvegarde test')
+    expect(alerts[0].message).toContain('Rien à sauvegarder')
+    expect(alerts[0].dedup_key).toMatch(new RegExp(`^backup-manual:${vpsId}:Sauvegarde test:`))
   })
 
   it('refuse une réponse distante sans empreinte ou avec un chemin d’archive hors du répertoire prévu', async () => {
@@ -163,6 +179,18 @@ describe('Sauvegardes — parcours complet (SSH simulé)', () => {
     const badLocal = await backups.verifyBackup(created.id)
     expect(badLocal.status).toBe('failed')
     expect(badLocal.note).toMatch(/copie locale est corrompue/)
+    const failedAt = all<{ failed_at: string }>('SELECT failed_at FROM backups WHERE id = ?', [created.id])[0].failed_at
+    expect(failedAt).toBeTruthy()
+    const alerts = all<{ kind: string; level: string; title: string; target_key: string; dedup_key: string; message: string }>(
+      'SELECT * FROM notifications WHERE target_key = ?',
+      [`backup-record:${created.id}`]
+    )
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].kind).toBe('backup')
+    expect(alerts[0].level).toBe('error')
+    expect(alerts[0].title).toBe('Sauvegarde en échec')
+    expect(alerts[0].message).toContain('Sauvegarde test')
+    expect(alerts[0].dedup_key).toBe(`backup-record:${created.id}:${failedAt}`)
   })
 
   it('refuse un téléchargement dont l’empreinte diffère et marque la sauvegarde en échec', async () => {
@@ -177,6 +205,17 @@ describe('Sauvegardes — parcours complet (SSH simulé)', () => {
     expect(row.note).toMatch(/empreinte différente/)
     expect(row.localPath).toBe('')
     expect(fs.existsSync(path.join(backupsDir, path.basename(REMOTE_PATH)))).toBe(false)
+    const failedAt = all<{ failed_at: string }>('SELECT failed_at FROM backups WHERE id = ?', [created.id])[0].failed_at
+    const alerts = all<{ kind: string; level: string; title: string; target_key: string; dedup_key: string; message: string }>(
+      'SELECT * FROM notifications WHERE target_key = ?',
+      [`backup-record:${created.id}`]
+    )
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].kind).toBe('backup')
+    expect(alerts[0].level).toBe('error')
+    expect(alerts[0].title).toBe('Sauvegarde en échec')
+    expect(alerts[0].message).toContain('Sauvegarde corrompue')
+    expect(alerts[0].dedup_key).toBe(`backup-record:${created.id}:${failedAt}`)
   })
 
   it('refuse toute action distante sur un enregistrement dont le chemin d’archive est hors du répertoire prévu', async () => {
@@ -205,6 +244,14 @@ describe('Sauvegardes — parcours complet (SSH simulé)', () => {
     vi.mocked(execVps).mockResolvedValue({ code: 0, stdout: `${'0'.repeat(64)}\n`, stderr: '' })
     const changed = await backups.verifyBackup(created.id)
     expect(changed.status).toBe('failed')
+    // Each failure attempt gets its own timestamp, so a repeat failure notifies again.
+    const failedAt = all<{ failed_at: string }>('SELECT failed_at FROM backups WHERE id = ?', [created.id])[0].failed_at
+    const alerts = all<{ dedup_key: string }>('SELECT dedup_key FROM notifications WHERE target_key = ?', [
+      `backup-record:${created.id}`
+    ])
+    expect(alerts).toHaveLength(2)
+    expect(alerts.some((a) => a.dedup_key === `backup-record:${created.id}:${failedAt}`)).toBe(true)
+    expect(missing.note).toMatch(/absente ou empreinte différente/)
   })
 
   it('supprime l’archive distante, la copie locale et l’enregistrement, même si le VPS ne répond pas', async () => {

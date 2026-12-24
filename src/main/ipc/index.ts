@@ -9,13 +9,16 @@ import { getDashboardData, refreshMetrics } from '../monitoring/dashboard'
 import * as domains from '../domains/domainService'
 import * as domainActions from '../domains/domainActions'
 import * as cloudflare from '../domains/cloudflareService'
+import { createPterodactylNode } from '../services/pterodactylNodeAssistant'
 import * as backups from '../backups/backupService'
 import * as backupSchedules from '../backups/backupScheduleService'
 import * as services from '../services/serviceManager'
+import * as monitoring from '../monitoring/monitorService'
+import { countUnreadNotifications, listNotifications } from '../monitoring/notificationService'
 import { encryptionAvailable } from '../security/secretStore'
 import { listActivities } from '../security/audit'
 import { all, get } from '../database/db'
-import type { AppOverview, BackupScheduleInput, CatalogEntry, InstallArgs, Settings, VpsInput, VpsTestInput } from '@shared/types'
+import type { AppOverview, BackupScheduleInput, CatalogEntry, InstallArgs, PterodactylNodeInput, Settings, VpsInput, VpsTestInput } from '@shared/types'
 
 function handle<A extends unknown[], R>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: A) => Promise<R> | R): void {
   ipcMain.handle(channel, async (event, ...args) => {
@@ -60,7 +63,15 @@ export function registerIpcHandlers(): void {
     const failedInstallations = get<{ c: number }>("SELECT COUNT(*) AS c FROM installations WHERE status = 'failed'")?.c ?? 0
     const runningInstallations = get<{ c: number }>("SELECT COUNT(*) AS c FROM installations WHERE status IN ('queued','running')")?.c ?? 0
     const offlineInstallations = all<{ id: string }>("SELECT id FROM installations WHERE status IN ('failed','interrupted')").length
-    return { vps, activities: listActivities(12), failedInstallations, runningInstallations, offlineInstallations }
+    return {
+      vps,
+      activities: listActivities(12),
+      failedInstallations,
+      runningInstallations,
+      offlineInstallations,
+      notifications: listNotifications(8),
+      unreadNotifications: countUnreadNotifications()
+    }
   })
 
   handle('settings:get', () => getSettings())
@@ -163,6 +174,9 @@ export function registerIpcHandlers(): void {
   handle('cloudflare:removeToken', () => cloudflare.removeCloudflareToken())
   handle('cloudflare:applyDns', (_e, domainId: string) => cloudflare.applyCloudflareDns(str(domainId, 'domainId')))
 
+  // ---------- Pterodactyl node assistant (Application API) ----------
+  handle('pterodactyl:createNode', (_e, input: PterodactylNodeInput) => createPterodactylNode(input ?? ({} as PterodactylNodeInput)))
+
   // ---------- Backups ----------
   handle('backups:list', () => backups.listBackups())
   handle('backups:create', (_e, args: { vpsId: string; label: string; includes: string[] }) =>
@@ -190,6 +204,13 @@ export function registerIpcHandlers(): void {
   )
   handle('backups:removeSchedule', (_e, id: string) => backupSchedules.removeBackupSchedule(str(id, 'id')))
   handle('backups:runScheduleNow', (_e, id: string) => backupSchedules.runBackupScheduleNow(str(id, 'id')))
+
+  // ---------- Monitoring ----------
+  handle('monitoring:status', () => monitoring.getMonitoringStatus())
+  handle('monitoring:runNow', () => monitoring.runMonitoringNow())
+  handle('monitoring:markRead', (_e, id?: string | null) =>
+    monitoring.markNotificationsRead(typeof id === 'string' && id.trim() ? id.trim() : null)
+  )
 
   // ---------- Services ----------
   handle('services:list', () => services.listServices())

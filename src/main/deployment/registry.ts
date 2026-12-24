@@ -15,6 +15,7 @@ import { caddyInstaller } from '../../../installers/caddy'
 import { apacheInstaller } from '../../../installers/apache'
 import { portainerInstaller } from '../../../installers/portainer'
 import { watchtowerInstaller } from '../../../installers/watchtower'
+import { dockgeInstaller } from '../../../installers/dockge'
 import { uptimeKumaInstaller } from '../../../installers/uptime-kuma'
 import { grafanaInstaller } from '../../../installers/grafana'
 import { prometheusInstaller } from '../../../installers/prometheus'
@@ -27,6 +28,8 @@ import { cloudflareTunnelInstaller } from '../../../installers/cloudflare-tunnel
 import { siloInstaller } from '../../../installers/silo'
 import { giteaInstaller } from '../../../installers/gitea'
 import { gitlabInstaller } from '../../../installers/gitlab'
+import { jellyfinInstaller } from '../../../installers/jellyfin'
+import { n8nInstaller } from '../../../installers/n8n'
 import { featherPanelInstaller } from '../../../installers/featherpanel'
 
 const modules: InstallerModule[] = [
@@ -47,6 +50,7 @@ const modules: InstallerModule[] = [
   apacheInstaller,
   portainerInstaller,
   watchtowerInstaller,
+  dockgeInstaller,
   uptimeKumaInstaller,
   grafanaInstaller,
   prometheusInstaller,
@@ -59,6 +63,8 @@ const modules: InstallerModule[] = [
   siloInstaller,
   giteaInstaller,
   gitlabInstaller,
+  jellyfinInstaller,
+  n8nInstaller,
   featherPanelInstaller
 ]
 

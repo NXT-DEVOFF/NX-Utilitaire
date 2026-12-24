@@ -70,6 +70,9 @@ beforeAll(async () => {
     theme: 'dark',
     notifications: true,
     simulationMode: false,
+    monitoringEnabled: true,
+    monitoringIntervalMin: 5,
+    certExpiryDays: 14,
     maxConcurrentSsh: 2,
     backupsDir,
     logsDir,
@@ -148,8 +151,14 @@ function insertInstallation(id: string, opts: InstOpts): void {
 
 describe('Paramètres', () => {
   it('valide les modifications et persiste les valeurs', () => {
-    expect(() => updateSettings({ language: 'en' as never })).toThrow(/française/)
-    expect(() => updateSettings({ theme: 'light' as never })).toThrow(/à venir/i)
+    expect(() => updateSettings({ language: 'de' as never })).toThrow(/Langue/)
+    expect(() => updateSettings({ theme: 'blue' as never })).toThrow(/Thème/)
+    const ui = updateSettings({ language: 'en', theme: 'light' })
+    expect(ui.language).toBe('en')
+    expect(ui.theme).toBe('light')
+    const back = updateSettings({ language: 'fr', theme: 'dark' })
+    expect(back.language).toBe('fr')
+    expect(back.theme).toBe('dark')
     expect(() => updateSettings({ maxConcurrentSsh: 0 })).toThrow(/entre 1 et 10/)
     expect(() => updateSettings({ maxConcurrentSsh: 11 })).toThrow(/entre 1 et 10/)
     expect(() => updateSettings({ sshTimeoutSec: 2 })).toThrow(/entre 5 et 120/)
@@ -358,6 +367,27 @@ describe('Services — état, actions et désinstallation', () => {
     const status = await services.getServiceStatus('svc-grafana')
     expect(status.status).toBe('running')
     expect(status.installedVersion).toBe('latest')
+  })
+
+  it('signale une pile Docker Compose introuvable sans afficher la sortie d’erreur brute', async () => {
+    const vpsId = makeVps('VPS Compose absent', '203.0.113.132')
+    insertInstallation('svc-compose-absent', {
+      installerId: 'vaultwarden',
+      softwareId: 'vaultwarden',
+      softwareName: 'Vaultwarden',
+      version: 'latest',
+      vpsId,
+      meta: { units: ['docker'], composeDir: '/opt/vaultwarden', uninstallable: true },
+      result: { version: '1.38.0' }
+    })
+    vi.mocked(execVps).mockImplementation(async () => ({
+      code: 0,
+      stdout: 'compose file "/opt/vaultwarden/docker-compose.yml" is invalid: open /opt/vaultwarden/docker-compose.yml: no such file or directory\n',
+      stderr: ''
+    }))
+    const svc = (await services.listServices()).find((s) => s.installationId === 'svc-compose-absent')!
+    expect(svc.status).toBe('stopped')
+    expect(svc.detail).toBe('Aucun conteneur trouvé.')
   })
 
   it('redémarre un service, signale les échecs et valide les actions', async () => {
@@ -591,6 +621,119 @@ describe('Services — état, actions et désinstallation', () => {
     const scripts = uploads.filter((u) => u.p.endsWith('.sh')).map((u) => u.body).join('\n')
     expect(scripts).toContain('adminer-${NX_VERSION}.php')
     expect(scripts).not.toContain('htpasswd')
+  })
+
+  it('met à jour Pterodactyl Panel (1.x → 2.x) avec sauvegarde, validation et vérification après redémarrage', async () => {
+    const vpsId = makeVps('VPS Update Pterodactyl', '203.0.113.42')
+    const params = {
+      access_mode: 'domain',
+      domain: 'panel.example.com',
+      ssl: 'true',
+      ssl_email: 'admin@example.com',
+      admin_email: 'admin@example.com',
+      admin_username: 'nxadmin',
+      admin_first_name: 'Alex',
+      admin_last_name: 'Martin',
+      admin_password: 'AdminPass_2026',
+      db_password: 'DbPass_2026'
+    }
+    insertInstallation('svc-ptero-upd', {
+      installerId: 'pterodactyl',
+      softwareId: 'pterodactyl',
+      softwareName: 'Pterodactyl Panel',
+      version: 'v1.15.3',
+      vpsId,
+      publicParams: { access_mode: 'domain', domain: 'panel.example.com', ssl: 'true' },
+      params,
+      meta: { units: ['nginx', 'php8.3-fpm', 'mariadb', 'redis-server', 'pteroq'], uninstallable: true },
+      result: { url: 'https://panel.example.com', adminUrl: 'https://panel.example.com/admin', username: 'nxadmin', email: 'admin@example.com', version: 'v1.15.3' }
+    })
+    vi.mocked(getInstaller).mockImplementation((id: string) =>
+      id === 'pterodactyl'
+        ? {
+            ...registryState.real('pterodactyl'),
+            getAvailableVersions: async () => [
+              { value: 'v2.0.0', label: 'v2.0.0 (branche 2.x)' },
+              { value: 'v1.15.3', label: 'v1.15.3 (branche 1.x)' }
+            ]
+          }
+        : registryState.real(id)
+    )
+    vi.mocked(execVps).mockImplementation(async (_vpsId: string, command: string) => {
+      if (command.includes('PANEL=')) {
+        return { code: 0, stdout: 'UNITS=active,active,active,active,active\nVERSION=Laravel Framework 12.0.0\nPANEL=2.0.0\nHTTP=200\nCRON=ok\n', stderr: '' }
+      }
+      if (command.includes('systemctl is-active')) return { code: 0, stdout: 'active\nactive\nactive\nactive\nactive\n', stderr: '' }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+
+    const checked = (await services.checkServiceUpdates()).find((s) => s.installationId === 'svc-ptero-upd')!
+    expect(checked.installedVersion).toBe('v1.15.3')
+    expect(checked.latestVersion).toBe('v2.0.0')
+    expect(checked.updateAvailable).toBe(true)
+    expect(checked.updatable).toBe(true)
+    expect(checked.updateKind).toBe('version')
+
+    const updated = await services.updateService('svc-ptero-upd')
+    expect(updated.installedVersion).toBe('v2.0.0')
+    expect(updated.latestVersion).toBe('v2.0.0')
+    expect(updated.updateAvailable).toBe(false)
+    expect(updated.updatedAt).toBeTruthy()
+    expect(updated.updatable).toBe(true)
+    expect(updated.updateKind).toBe('version')
+    const row = get<{ version: string; result_json: string; meta_json: string }>('SELECT version, result_json, meta_json FROM installations WHERE id = ?', ['svc-ptero-upd'])!
+    expect(row.version).toBe('v2.0.0')
+    expect(JSON.parse(row.result_json).version).toBe('v2.0.0')
+    expect(JSON.parse(row.meta_json).updatedAt).toBe(updated.updatedAt)
+    const uploads = vi.mocked(uploadBuffer).mock.calls.map((c) => ({ p: String(c[1]), body: Buffer.isBuffer(c[2]) ? c[2].toString('utf8') : String(c[2]) }))
+    const envs = uploads.filter((u) => u.p.endsWith('.env')).map((u) => u.body)
+    expect(envs.some((body) => body.includes("export NX_VERSION='v2.0.0'"))).toBe(true)
+    const scripts = uploads.filter((u) => u.p.endsWith('.sh')).map((u) => u.body).join('\n')
+    expect(scripts).toContain('mariadb-dump --single-transaction --routines --triggers panel')
+    expect(scripts).toContain('/var/backups/nx-utilitaire')
+    expect(scripts).toContain('pterodactyl-panel-$STAMP.tar.gz')
+    expect(scripts).toContain('ARCHIVE_VERSION')
+    expect(scripts).toContain('/var/www/pterodactyl-2.0')
+    expect(scripts).toContain('artisan migrate --force')
+    expect(scripts).toContain('location ^~ /assets/')
+    expect(scripts).toContain('systemctl restart pteroq.service')
+    expect(scripts).toContain('artisan up')
+    expect(scripts).toContain("grep -qi 'pterodactyl'")
+    // La vérification finale passe par la version réelle lue dans config/app.php.
+    const verifyCalls = vi.mocked(execVps).mock.calls.map((c) => String(c[1])).filter((cmd) => cmd.includes('PANEL='))
+    expect(verifyCalls.length).toBeGreaterThan(0)
+  })
+
+  it('refuse une vérification Pterodactyl après redémarrage qui détecte une autre version', async () => {
+    const vpsId = makeVps('VPS Update Pterodactyl Fail', '203.0.113.43')
+    const params = { access_mode: 'ip', domain: '', ssl: 'false', ssl_email: '' }
+    insertInstallation('svc-ptero-upd-fail', {
+      installerId: 'pterodactyl',
+      softwareId: 'pterodactyl',
+      softwareName: 'Pterodactyl Panel',
+      version: 'v1.15.3',
+      vpsId,
+      publicParams: params,
+      params,
+      meta: { units: ['nginx', 'php8.3-fpm', 'mariadb', 'redis-server', 'pteroq'], uninstallable: true },
+      result: { url: 'http://203.0.113.43', version: 'v1.15.3' }
+    })
+    vi.mocked(getInstaller).mockImplementation((id: string) =>
+      id === 'pterodactyl'
+        ? { ...registryState.real('pterodactyl'), getAvailableVersions: async () => [{ value: 'v2.0.0', label: 'v2.0.0' }] }
+        : registryState.real(id)
+    )
+    vi.mocked(execVps).mockImplementation(async (_vpsId: string, command: string) => {
+      if (command.includes('PANEL=')) {
+        return { code: 0, stdout: 'UNITS=active,active,active,active,active\nVERSION=Laravel Framework 12.0.0\nPANEL=1.15.3\nHTTP=200\nCRON=ok\n', stderr: '' }
+      }
+      if (command.includes('systemctl is-active')) return { code: 0, stdout: 'active\n', stderr: '' }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await expect(services.updateService('svc-ptero-upd-fail')).rejects.toThrow(/Vérification après mise à jour échouée.*Version du panel \(1\.15\.3 \(attendu : 2\.0\.0\)\)/)
+    const row = get<{ version: string; result_json: string }>('SELECT version, result_json FROM installations WHERE id = ?', ['svc-ptero-upd-fail'])!
+    expect(row.version).toBe('v1.15.3')
+    expect(JSON.parse(row.result_json).version).toBe('v1.15.3')
   })
 
   it('met à jour les images d’une pile Docker Compose sans toucher aux volumes', async () => {

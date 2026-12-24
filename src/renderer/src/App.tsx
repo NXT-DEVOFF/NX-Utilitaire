@@ -1,7 +1,9 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
-import { ToastProvider } from './lib/toast'
+import { ToastProvider, useToast } from './lib/toast'
+import { LanguageProvider, t, useI18n } from './lib/i18n'
+import { localizeBackendText } from './lib/backendText'
 import type { PageKey, PageProps } from './lib/nav'
 import type { AppInfo, Settings } from '@shared/types'
 
@@ -13,12 +15,13 @@ const InstallationsPage = lazy(() => import('./pages/Installations').then((m) =>
 const ServicesPage = lazy(() => import('./pages/Services').then((m) => ({ default: m.ServicesPage })))
 const DomainsPage = lazy(() => import('./pages/Domains').then((m) => ({ default: m.DomainsPage })))
 const BackupsPage = lazy(() => import('./pages/Backups').then((m) => ({ default: m.BackupsPage })))
+const MonitoringPage = lazy(() => import('./pages/Monitoring').then((m) => ({ default: m.MonitoringPage })))
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
 
 function PageLoader(): JSX.Element {
   return (
     <div className="flex items-center justify-center py-24 text-sm text-ink-muted" role="status">
-      Chargement de la page…
+      {t('Chargement de la page…')}
     </div>
   )
 }
@@ -35,19 +38,39 @@ class PageErrorBoundary extends React.Component<{ children: React.ReactNode }, {
     if (this.state.error) {
       return (
         <div className="mx-auto mt-16 max-w-md rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-center">
-          <p className="text-sm font-semibold text-rose-200">Impossible de charger cette page.</p>
-          <p className="mt-1 text-xs text-rose-200/80">Un fichier de l’application est manquant ou illisible. Rechargez la fenêtre pour réessayer.</p>
+          <p className="text-sm font-semibold text-rose-200">{t('Impossible de charger cette page.')}</p>
+          <p className="mt-1 text-xs text-rose-200/80">
+            {t('Un fichier de l’application est manquant ou illisible. Rechargez la fenêtre pour réessayer.')}
+          </p>
           <button
             onClick={() => window.location.reload()}
             className="mt-4 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30"
           >
-            Recharger
+            {t('Recharger')}
           </button>
         </div>
       )
     }
     return this.props.children
   }
+}
+
+/** Displays monitoring notifications as in-app toasts (the provider also honours the notifications setting). */
+function NotificationToasts(): null {
+  const toast = useToast()
+  const { language, t } = useI18n()
+  useEffect(() => {
+    return window.nx.events.on((event) => {
+      if (event.type === 'notification') {
+        const n = event.notification
+        const title = localizeBackendText(n.title, language, t)
+        const message = localizeBackendText(n.message, language, t)
+        if (n.level === 'error') toast.error(title, message)
+        else toast.warn(title, message)
+      }
+    })
+  }, [toast, language, t])
+  return null
 }
 
 export default function App(): JSX.Element {
@@ -57,6 +80,9 @@ export default function App(): JSX.Element {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
+  const language = settings?.language ?? 'fr'
+  const theme = settings?.theme ?? 'dark'
+
   useEffect(() => {
     Promise.all([window.nx.settings.get(), window.nx.app.getInfo()])
       .then(([s, info]) => {
@@ -65,6 +91,11 @@ export default function App(): JSX.Element {
       })
       .catch(() => undefined)
   }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.documentElement.lang = language
+  }, [theme, language])
 
   const navigate = useCallback((next: PageKey, nextParams: Record<string, string> = {}) => {
     setPage(next)
@@ -83,29 +114,33 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <ToastProvider enabled={settings?.notifications ?? true}>
-      <div className="flex h-screen overflow-hidden">
-        <Sidebar page={page} navigate={navigate} open={sidebarOpen} onClose={() => setSidebarOpen(false)} version={appInfo?.version ?? '1.0.0'} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar navigate={navigate} onMenu={() => setSidebarOpen(true)} />
-          <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
-            <div className="mx-auto w-full max-w-[1500px]">
-              <PageErrorBoundary key={page}>
-                <Suspense fallback={<PageLoader />}>
-                  {page === 'dashboard' ? <Dashboard {...pageProps} /> : null}
-                  {page === 'vps' ? <VpsPage {...pageProps} /> : null}
-                  {page === 'catalog' ? <CatalogPage {...pageProps} /> : null}
-                  {page === 'installations' ? <InstallationsPage {...pageProps} /> : null}
-                  {page === 'services' ? <ServicesPage {...pageProps} /> : null}
-                  {page === 'domains' ? <DomainsPage /> : null}
-                  {page === 'backups' ? <BackupsPage /> : null}
-                  {page === 'settings' ? <SettingsPage {...pageProps} /> : null}
-                </Suspense>
-              </PageErrorBoundary>
-            </div>
-          </main>
+    <LanguageProvider language={language}>
+      <ToastProvider enabled={settings?.notifications ?? true}>
+        <NotificationToasts />
+        <div className="flex h-screen overflow-hidden">
+          <Sidebar page={page} navigate={navigate} open={sidebarOpen} onClose={() => setSidebarOpen(false)} version={appInfo?.version ?? '1.1.0'} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Topbar navigate={navigate} onMenu={() => setSidebarOpen(true)} />
+            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
+              <div className="mx-auto w-full max-w-[1500px]">
+                <PageErrorBoundary key={page}>
+                  <Suspense fallback={<PageLoader />}>
+                    {page === 'dashboard' ? <Dashboard {...pageProps} /> : null}
+                    {page === 'vps' ? <VpsPage {...pageProps} /> : null}
+                    {page === 'catalog' ? <CatalogPage {...pageProps} /> : null}
+                    {page === 'installations' ? <InstallationsPage {...pageProps} /> : null}
+                    {page === 'services' ? <ServicesPage {...pageProps} /> : null}
+                    {page === 'domains' ? <DomainsPage /> : null}
+                    {page === 'backups' ? <BackupsPage /> : null}
+                    {page === 'monitoring' ? <MonitoringPage {...pageProps} /> : null}
+                    {page === 'settings' ? <SettingsPage {...pageProps} /> : null}
+                  </Suspense>
+                </PageErrorBoundary>
+              </div>
+            </main>
+          </div>
         </div>
-      </div>
-    </ToastProvider>
+      </ToastProvider>
+    </LanguageProvider>
   )
 }

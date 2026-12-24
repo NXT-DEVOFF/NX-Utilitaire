@@ -1,41 +1,48 @@
 /** @type {import('tailwindcss').Config} */
+// Every theme color is a CSS variable (RGB channels) defined in index.css for the dark
+// and light themes, so the whole interface switches palette without rebuilding classes.
+const rgb = (name) => `rgb(var(--nx-${name}) / <alpha-value>)`
+
+const shades = (prefix, list) => Object.fromEntries(list.map((shade) => [shade, rgb(`${prefix}-${shade}`)]))
+
 module.exports = {
   content: ['./src/renderer/index.html', './src/renderer/src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        // Thème noir sobre : fond noir pur, surfaces à peine relevées, accent gris clair, aucun dégradé.
-        base: '#000000',
-        panel: '#060607',
-        card: '#0B0B0D',
-        cardhi: '#121214',
+        base: rgb('base'),
+        panel: rgb('panel'),
+        card: rgb('card'),
+        cardhi: rgb('cardhi'),
+        overlay: rgb('overlay'),
         accent: {
-          DEFAULT: '#D4D4D8',
-          soft: '#FAFAFA',
-          dim: 'rgba(212, 212, 216, 0.12)'
+          DEFAULT: rgb('accent'),
+          soft: rgb('accent-soft'),
+          dim: rgb('accent-dim')
         },
         accent2: {
-          DEFAULT: '#A1A1AA',
-          dim: 'rgba(161, 161, 170, 0.12)'
+          DEFAULT: rgb('accent2'),
+          dim: rgb('accent2-dim')
         },
         ink: {
-          DEFAULT: '#FAFAFA',
-          soft: '#D4D4D8',
-          muted: '#98989F',
-          faint: '#7A7A82'
+          DEFAULT: rgb('ink'),
+          soft: rgb('ink-soft'),
+          muted: rgb('ink-muted'),
+          faint: rgb('ink-faint')
         },
-        // Texte sombre posé sur l’accent clair (boutons primaires, cases cochées, bascules).
-        'on-accent': '#000000',
-        // Fond des consoles de journaux.
-        log: '#030304',
+        'on-accent': rgb('on-accent'),
+        log: rgb('log'),
         toast: {
-          success: '#0A100D',
-          error: '#120C0D',
-          warn: '#110F0A',
-          info: '#0C0C0E'
+          success: rgb('toast-success'),
+          error: rgb('toast-error'),
+          warn: rgb('toast-warn'),
+          info: rgb('toast-info')
         },
-        line: 'rgba(255, 255, 255, 0.08)',
-        linehi: 'rgba(255, 255, 255, 0.16)'
+        line: 'rgb(var(--nx-line-rgb) / calc(var(--nx-line-a) * <alpha-value>))',
+        linehi: 'rgb(var(--nx-linehi-rgb) / calc(var(--nx-linehi-a) * <alpha-value>))',
+        rose: shades('rose', [50, 100, 200, 300, 400, 500, 600]),
+        emerald: shades('emerald', [50, 100, 200, 300, 400, 500, 600]),
+        amber: shades('amber', [50, 100, 200, 300, 400, 500, 600])
       },
       fontFamily: {
         sans: ['Inter', 'Segoe UI Variable', 'Segoe UI', 'system-ui', 'sans-serif'],

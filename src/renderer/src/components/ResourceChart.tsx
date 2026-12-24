@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useI18n } from '../lib/i18n'
 
 export interface ResourcePoint {
   t: string
@@ -16,7 +17,7 @@ const Y_TICKS = [0, 25, 50, 75, 100]
 
 interface SeriesDef {
   key: 'cpu' | 'ram' | 'disk'
-  label: string
+  labelKey: string
   color: string
   width: number
   fill: string
@@ -24,9 +25,9 @@ interface SeriesDef {
 
 // Draw order: disk, then RAM, then CPU on top.
 const SERIES: SeriesDef[] = [
-  { key: 'disk', label: 'Disque', color: '#34D399', width: 1.5, fill: 'url(#gDisk)' },
-  { key: 'ram', label: 'RAM', color: '#A1A1AA', width: 1.5, fill: 'url(#gRam)' },
-  { key: 'cpu', label: 'CPU', color: '#FAFAFA', width: 2, fill: 'url(#gCpu)' }
+  { key: 'disk', labelKey: 'Disque', color: 'var(--nx-chart-disk)', width: 1.5, fill: 'url(#gDisk)' },
+  { key: 'ram', labelKey: 'RAM', color: 'var(--nx-chart-ram)', width: 1.5, fill: 'url(#gRam)' },
+  { key: 'cpu', labelKey: 'CPU', color: 'var(--nx-chart-cpu)', width: 2, fill: 'url(#gCpu)' }
 ]
 const TOOLTIP_SERIES = [SERIES[2], SERIES[1], SERIES[0]]
 
@@ -44,6 +45,7 @@ function linePath(points: { x: number; y: number }[]): string {
 
 /** Lightweight SVG area chart (3 series, 0–100 %) for the dashboard. */
 export default function ResourceChart({ data }: { data: ResourcePoint[] }): JSX.Element {
+  const { t } = useI18n()
   const wrapRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [hover, setHover] = useState<number | null>(null)
@@ -116,27 +118,27 @@ export default function ResourceChart({ data }: { data: ResourcePoint[] }): JSX.
           viewBox={`0 0 ${width} ${HEIGHT}`}
           className="absolute left-0 top-0 block"
           role="img"
-          aria-label="Ressources en temps réel des VPS connectés"
+          aria-label={t('Ressources en temps réel des VPS connectés')}
         >
           <defs>
             <linearGradient id="gCpu" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FAFAFA" stopOpacity={0.26} />
-              <stop offset="100%" stopColor="#FAFAFA" stopOpacity={0} />
+              <stop offset="0%" stopColor="var(--nx-chart-cpu)" stopOpacity={0.26} />
+              <stop offset="100%" stopColor="var(--nx-chart-cpu)" stopOpacity={0} />
             </linearGradient>
             <linearGradient id="gRam" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#A1A1AA" stopOpacity={0.22} />
-              <stop offset="100%" stopColor="#A1A1AA" stopOpacity={0} />
+              <stop offset="0%" stopColor="var(--nx-chart-ram)" stopOpacity={0.22} />
+              <stop offset="100%" stopColor="var(--nx-chart-ram)" stopOpacity={0} />
             </linearGradient>
             <linearGradient id="gDisk" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#34D399" stopOpacity={0.25} />
-              <stop offset="100%" stopColor="#34D399" stopOpacity={0} />
+              <stop offset="0%" stopColor="var(--nx-chart-disk)" stopOpacity={0.25} />
+              <stop offset="100%" stopColor="var(--nx-chart-disk)" stopOpacity={0} />
             </linearGradient>
           </defs>
 
           {Y_TICKS.map((tick) => (
             <g key={tick}>
-              <line x1={LEFT} x2={width - RIGHT} y1={yAt(tick)} y2={yAt(tick)} stroke="rgba(255,255,255,0.06)" />
-              <text x={LEFT - 8} y={yAt(tick) + 3} textAnchor="end" fontSize={10} fill="#98989F">
+              <line x1={LEFT} x2={width - RIGHT} y1={yAt(tick)} y2={yAt(tick)} stroke="var(--nx-chart-grid)" />
+              <text x={LEFT - 8} y={yAt(tick) + 3} textAnchor="end" fontSize={10} fill="var(--nx-chart-muted)">
                 {tick}%
               </text>
             </g>
@@ -161,7 +163,7 @@ export default function ResourceChart({ data }: { data: ResourcePoint[] }): JSX.
                 y={HEIGHT - 6}
                 textAnchor={k === 0 ? 'start' : k === timeLabels.length - 1 ? 'end' : 'middle'}
                 fontSize={10}
-                fill="#98989F"
+                fill="var(--nx-chart-muted)"
               >
                 {p.t}
               </text>
@@ -170,9 +172,9 @@ export default function ResourceChart({ data }: { data: ResourcePoint[] }): JSX.
 
           {hover !== null && hoverData ? (
             <g>
-              <line x1={hoverX} x2={hoverX} y1={TOP} y2={baseY} stroke="rgba(255,255,255,0.16)" />
+              <line x1={hoverX} x2={hoverX} y1={TOP} y2={baseY} stroke="var(--nx-chart-axis)" />
               {series.map((s) => (
-                <circle key={s.key} cx={hoverX} cy={yAt(hoverData[s.key])} r={3} fill={s.color} stroke="#0B0B0D" strokeWidth={1.5} />
+                <circle key={s.key} cx={hoverX} cy={yAt(hoverData[s.key])} r={3} fill={s.color} stroke="var(--nx-chart-dot-stroke)" strokeWidth={1.5} />
               ))}
             </g>
           ) : null}
@@ -185,12 +187,12 @@ export default function ResourceChart({ data }: { data: ResourcePoint[] }): JSX.
           style={{
             left: hoverX,
             transform: hoverX > width * 0.6 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)',
-            background: '#0B0B0D',
-            border: '1px solid rgba(255,255,255,0.14)',
-            color: '#FAFAFA'
+            background: 'var(--nx-chart-tooltip-bg)',
+            border: '1px solid var(--nx-chart-tooltip-border)',
+            color: 'var(--nx-chart-tooltip-text)'
           }}
         >
-          <p className="mb-1 text-[10px]" style={{ color: '#98989F' }}>
+          <p className="mb-1 text-[10px]" style={{ color: 'var(--nx-chart-muted)' }}>
             {hoverData.t}
           </p>
           <div className="space-y-0.5">
@@ -198,7 +200,7 @@ export default function ResourceChart({ data }: { data: ResourcePoint[] }): JSX.
               <div key={def.key} className="flex items-center justify-between gap-4">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full" style={{ background: def.color }} />
-                  {def.label}
+                  {t(def.labelKey)}
                 </span>
                 <span className="font-semibold">{Math.round(hoverData[def.key])}%</span>
               </div>

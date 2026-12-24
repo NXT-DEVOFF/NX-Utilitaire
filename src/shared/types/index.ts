@@ -320,6 +320,52 @@ export interface CertificateRenewalResult {
   message: string
 }
 
+// ---------- Pterodactyl node assistant ----------
+
+export interface PterodactylNodeInput {
+  panelUrl: string
+  apiKey: string
+  name: string
+  fqdn: string
+  scheme: 'http' | 'https'
+  behindProxy?: boolean
+  locationShort?: string
+  locationLong?: string
+  memoryMb: number
+  diskMb: number
+  uploadSizeMb?: number
+  daemonListen: number
+  daemonSftp: number
+  allocationIp: string
+  allocationPorts: string
+  allocationAlias?: string
+}
+
+export interface PterodactylNodeAllocation {
+  id?: number
+  ip: string
+  port: number
+  alias: string
+  assigned: boolean
+}
+
+export interface PterodactylNodeResult {
+  panelUrl: string
+  nodeId: number
+  uuid: string
+  tokenId: string
+  token: string
+  fqdn: string
+  scheme: string
+  daemonListen: number
+  daemonSftp: number
+  remote: string
+  location: { id: number; short: string; long: string; created: boolean }
+  allocations: PterodactylNodeAllocation[]
+  configYaml: string
+  warnings: string[]
+}
+
 export interface Backup {
   id: string
   vpsId: string
@@ -395,9 +441,12 @@ export interface ServiceInfo {
 
 // ---------- Settings / app / dashboard / events ----------
 
+export type Language = 'fr' | 'en'
+export type Theme = 'dark' | 'light'
+
 export interface Settings {
-  language: 'fr'
-  theme: 'dark'
+  language: Language
+  theme: Theme
   notifications: boolean
   simulationMode: boolean
   maxConcurrentSsh: number
@@ -405,6 +454,55 @@ export interface Settings {
   logsDir: string
   sshTimeoutSec: number
   defaultSsl: boolean
+  monitoringEnabled: boolean
+  monitoringIntervalMin: number
+  certExpiryDays: number
+}
+
+// ---------- Regular monitoring ----------
+
+export type MonitoringKind = 'service' | 'site' | 'certificate' | 'backup'
+export type MonitoringHealth = 'ok' | 'alert' | 'unknown'
+
+export interface MonitoringTarget {
+  key: string
+  kind: MonitoringKind
+  name: string
+  vpsId: string
+  vpsName: string
+  status: MonitoringHealth
+  code: string
+  level: '' | 'warn' | 'error'
+  message: string
+  detail: string
+  daysLeft?: number
+  since: string
+  updatedAt: string
+}
+
+export interface MonitorNotification {
+  id: string
+  ts: string
+  kind: MonitoringKind
+  level: 'warn' | 'error'
+  title: string
+  message: string
+  targetKey: string
+  vpsId: string
+  vpsName: string
+  readAt: string
+}
+
+export interface MonitoringStatus {
+  enabled: boolean
+  intervalMinutes: number
+  certExpiryDays: number
+  running: boolean
+  lastRunAt: string
+  nextRunAt: string
+  targets: MonitoringTarget[]
+  notifications: MonitorNotification[]
+  unreadCount: number
 }
 
 export interface AppInfo {
@@ -452,6 +550,7 @@ export type NxEvent =
   | { type: 'log'; installationId: string; log: LogEntry }
   | { type: 'activity' }
   | { type: 'vps'; vps: Vps }
+  | { type: 'notification'; notification: MonitorNotification }
 
 // ---------- Preload API ----------
 
@@ -469,6 +568,8 @@ export interface AppOverview {
   failedInstallations: number
   runningInstallations: number
   offlineInstallations: number
+  notifications: MonitorNotification[]
+  unreadNotifications: number
 }
 
 export interface NxApi {
@@ -527,6 +628,9 @@ export interface NxApi {
     removeToken(): Promise<CloudflareStatus>
     applyDns(domainId: string): Promise<CloudflareDnsResult>
   }
+  pterodactyl: {
+    createNode(input: PterodactylNodeInput): Promise<PterodactylNodeResult>
+  }
   backups: {
     list(): Promise<Backup[]>
     create(args: { vpsId: string; label: string; includes: string[] }): Promise<Backup>
@@ -546,6 +650,11 @@ export interface NxApi {
     uninstall(installationId: string): Promise<void>
     update(installationId: string): Promise<ServiceInfo>
     checkUpdates(): Promise<ServiceInfo[]>
+  }
+  monitoring: {
+    status(): Promise<MonitoringStatus>
+    runNow(): Promise<MonitoringStatus>
+    markRead(id?: string | null): Promise<MonitoringStatus>
   }
   events: {
     on(callback: (event: NxEvent) => void): () => void

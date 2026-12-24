@@ -4,6 +4,7 @@ import path from 'path'
 import { all, get, run, flush } from '../database/db'
 import { addActivity, audit } from '../security/audit'
 import { emitEvent } from '../ipc/events'
+import { createNotification, backupRecordNotificationKey } from '../monitoring/notificationService'
 import { getSettings } from '../services/settings'
 import { getVps, ensureSession } from '../ssh/vpsService'
 import { downloadToFile, sha256File } from '../ssh/sshManager'
@@ -32,7 +33,15 @@ interface BackupRow {
   includes_json: string
   status: Backup['status']
   note: string
+  failed_at: string
   created_at: string
+}
+
+/** Strictly increasing timestamp for a new failure, so a recurrence gets a new notification key. */
+function nextFailureStamp(previous: string | undefined): string {
+  const now = Date.now()
+  const prev = new Date(previous ?? '').getTime()
+  return new Date(Number.isFinite(prev) && now <= prev ? prev + 1 : now).toISOString()
 }
 
 function rowToBackup(r: BackupRow): Backup {
@@ -80,7 +89,10 @@ function slug(value: string): string {
   )
 }
 
-export async function createBackup(args: { vpsId: string; label: string; includes: string[] }): Promise<Backup> {
+export async function createBackup(
+  args: { vpsId: string; label: string; includes: string[] },
+  options: { notifyFailure?: boolean } = {}
+): Promise<Backup> {
   const vps = getVps(args.vpsId)
   const label = String(args.label ?? '').trim()
   const labelErr = validateLabel(label)
@@ -95,15 +107,40 @@ export async function createBackup(args: { vpsId: string; label: string; include
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
   const name = `${slug(label)}-${stamp}`
   const script = buildBackupScript(name, paths, includeDb)
-  const res = await runVpsScript(vps.id, script, { timeoutMs: 30 * 60 * 1000 })
+  // A manual failure is notified here; scheduled runs notify through the schedule instead.
+  const fail = (err: unknown): never => {
+    const message = err instanceof Error ? err.message : String(err)
+    if (options.notifyFailure !== false) {
+      const failedAt = new Date().toISOString()
+      createNotification({
+        kind: 'backup',
+        level: 'error',
+        title: 'Sauvegarde en échec',
+        message: `La sauvegarde « ${label} » sur « ${vps.name} » a échoué : ${message}`,
+        targetKey: `backup-manual:${vps.id}`,
+        vpsId: vps.id,
+        vpsName: vps.name,
+        dedupKey: `backup-manual:${vps.id}:${label}:${failedAt}`
+      })
+      addActivity('backup', 'error', `Sauvegarde « ${label} » échouée sur « ${vps.name} » : ${message}`, vps.id, vps.name)
+      emitEvent({ type: 'activity' })
+    }
+    throw err
+  }
+  let res: Awaited<ReturnType<typeof runVpsScript>>
+  try {
+    res = await runVpsScript(vps.id, script, { timeoutMs: 30 * 60 * 1000 })
+  } catch (err) {
+    return fail(err)
+  }
   if (res.code !== 0) {
     const msg = (res.stderr || res.stdout || '').trim().split('\n').slice(-3).join(' ')
-    throw new Error(`Sauvegarde échouée sur « ${vps.name} » : ${msg || `code ${res.code}`}`)
+    return fail(new Error(`Sauvegarde échouée sur « ${vps.name} » : ${msg || `code ${res.code}`}`))
   }
   const remotePath = res.stdout.match(/NX_BACKUP_PATH=(.+)/)?.[1]?.trim() ?? ''
   const size = Number(res.stdout.match(/NX_BACKUP_SIZE=(\d+)/)?.[1] ?? 0)
   const sha = res.stdout.match(/NX_BACKUP_SHA=([0-9a-f]{64})/)?.[1] ?? ''
-  if (!BACKUP_ARCHIVE_PATH_RE.test(remotePath) || !sha) throw new Error('La sauvegarde n’a pas produit d’archive vérifiable.')
+  if (!BACKUP_ARCHIVE_PATH_RE.test(remotePath) || !sha) return fail(new Error('La sauvegarde n’a pas produit d’archive vérifiable.'))
   const id = crypto.randomUUID()
   const createdAt = new Date().toISOString()
   run(
@@ -135,7 +172,19 @@ export async function downloadBackup(id: string): Promise<Backup> {
     } catch {
       // ignore
     }
-    run("UPDATE backups SET status = 'failed', note = ?, local_path = '' WHERE id = ?", ['Échec de vérification après téléchargement : empreinte différente. Fichier local supprimé.', id])
+    const failedNote = 'Échec de vérification après téléchargement : empreinte différente. Fichier local supprimé.'
+    const failedAt = nextFailureStamp(row.failed_at)
+    run("UPDATE backups SET status = 'failed', note = ?, failed_at = ?, local_path = '' WHERE id = ?", [failedNote, failedAt, id])
+    createNotification({
+      kind: 'backup',
+      level: 'error',
+      title: 'Sauvegarde en échec',
+      message: `Le téléchargement de la sauvegarde « ${row.label} » sur « ${row.vps_name} » est corrompu (empreinte différente).`,
+      targetKey: `backup-record:${id}`,
+      vpsId: row.vps_id,
+      vpsName: row.vps_name,
+      dedupKey: backupRecordNotificationKey(id, failedAt)
+    })
     flush()
     throw new Error('Le fichier téléchargé est corrompu (empreinte SHA-256 différente).')
   }
@@ -166,7 +215,20 @@ export async function verifyBackup(id: string): Promise<Backup> {
       note = 'Intégrité vérifiée sur le VPS et sur la copie locale (SHA-256 identiques).'
     }
   }
-  run('UPDATE backups SET status = ?, note = ? WHERE id = ?', [ok ? 'verified' : 'failed', note, id])
+  const failedAt = ok ? row.failed_at : nextFailureStamp(row.failed_at)
+  run('UPDATE backups SET status = ?, note = ?, failed_at = ? WHERE id = ?', [ok ? 'verified' : 'failed', note, failedAt, id])
+  if (!ok) {
+    createNotification({
+      kind: 'backup',
+      level: 'error',
+      title: 'Sauvegarde en échec',
+      message: `La vérification de la sauvegarde « ${row.label} » sur « ${row.vps_name} » a échoué : ${note}`,
+      targetKey: `backup-record:${row.id}`,
+      vpsId: row.vps_id,
+      vpsName: row.vps_name,
+      dedupKey: backupRecordNotificationKey(row.id, failedAt)
+    })
+  }
   flush()
   return rowToBackup(getBackupRow(id))
 }

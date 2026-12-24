@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AuthType, BackupScheduleInput, InstallArgs, NxApi, NxEvent, Settings, VpsInput, VpsTestInput } from '../shared/types'
+import type { AuthType, BackupScheduleInput, InstallArgs, NxApi, NxEvent, PterodactylNodeInput, Settings, VpsInput, VpsTestInput } from '../shared/types'
 
 // Only these explicitly listed channels are reachable from the renderer.
 // No Node.js, fs, ssh2 or Electron API is exposed.
@@ -61,6 +61,9 @@ const api: NxApi = {
     removeToken: () => ipcRenderer.invoke('cloudflare:removeToken'),
     applyDns: (domainId: string) => ipcRenderer.invoke('cloudflare:applyDns', domainId)
   },
+  pterodactyl: {
+    createNode: (input: PterodactylNodeInput) => ipcRenderer.invoke('pterodactyl:createNode', input)
+  },
   backups: {
     list: () => ipcRenderer.invoke('backups:list'),
     create: (args: { vpsId: string; label: string; includes: string[] }) => ipcRenderer.invoke('backups:create', args),
@@ -80,6 +83,11 @@ const api: NxApi = {
     uninstall: (id: string) => ipcRenderer.invoke('services:uninstall', id),
     update: (id: string) => ipcRenderer.invoke('services:update', id),
     checkUpdates: () => ipcRenderer.invoke('services:checkUpdates')
+  },
+  monitoring: {
+    status: () => ipcRenderer.invoke('monitoring:status'),
+    runNow: () => ipcRenderer.invoke('monitoring:runNow'),
+    markRead: (id?: string | null) => ipcRenderer.invoke('monitoring:markRead', id ?? null)
   },
   events: {
     on: (callback: (event: NxEvent) => void) => {

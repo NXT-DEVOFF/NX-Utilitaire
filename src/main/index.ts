@@ -7,6 +7,7 @@ import { initAudit } from './security/audit'
 import { registerIpcHandlers } from './ipc'
 import { recoverInterruptedInstallations } from './deployment/engine'
 import { isBackupSchedulerBusy, startBackupScheduler, stopBackupScheduler, waitForBackupSchedulerIdle } from './backups/backupScheduleService'
+import { isMonitoringBusy, startMonitoringScheduler, stopMonitoringScheduler, waitForMonitoringIdle } from './monitoring/monitorService'
 import { closeAllSessions } from './ssh/sshManager'
 
 let mainWindow: BrowserWindow | null = null
@@ -43,13 +44,17 @@ async function bootstrap(): Promise<void> {
     backupsDir,
     logsDir,
     sshTimeoutSec: 30,
-    defaultSsl: true
+    defaultSsl: true,
+    monitoringEnabled: true,
+    monitoringIntervalMin: 5,
+    certExpiryDays: 14
   })
   initAudit(getSettings().logsDir)
   // Installations left 'running' or 'queued' by a previous session become 'interrupted'.
   recoverInterruptedInstallations()
   registerIpcHandlers()
   startBackupScheduler()
+  startMonitoringScheduler()
   Menu.setApplicationMenu(null)
   createWindow()
 }
@@ -111,12 +116,13 @@ let quitPrepared = false
 
 app.on('before-quit', (event) => {
   if (quitPrepared) return
-  if (isBackupSchedulerBusy()) {
-    // Let a running backup store its result before closing SSH sessions and the database.
+  if (isBackupSchedulerBusy() || isMonitoringBusy()) {
+    // Let a running backup or monitoring check store its result before closing SSH sessions and the database.
     event.preventDefault()
     quitPrepared = true
     stopBackupScheduler()
-    void waitForBackupSchedulerIdle(15000).finally(() => {
+    stopMonitoringScheduler()
+    void Promise.all([waitForBackupSchedulerIdle(15000), waitForMonitoringIdle(15000)]).finally(() => {
       closeAllSessions()
       closeDatabase()
       app.quit()
@@ -124,6 +130,7 @@ app.on('before-quit', (event) => {
     return
   }
   stopBackupScheduler()
+  stopMonitoringScheduler()
   closeAllSessions()
   closeDatabase()
 })

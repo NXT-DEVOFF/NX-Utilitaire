@@ -29,7 +29,7 @@
 | `src/main/database` | Base SQLite locale (sql.js), sauvegarde différée sur disque. |
 | `src/main/services` | État des services, mises à jour, désinstallation. |
 | `src/main/backups` | Sauvegardes manuelles et planifiées (archive tar + dump SQL, téléchargement SFTP, empreinte SHA-256, planificateur local). |
-| `src/main/monitoring` | Métriques CPU/RAM/disque des VPS. |
+| `src/main/monitoring` | Métriques CPU/RAM/disque des VPS ; surveillance régulière (services, sites, certificats, sauvegardes) et notifications persistantes. |
 | `src/main/domains` | Vérifications DNS, ports et TLS réelles. |
 | `src/main/updates` | Récupération des versions officielles (GitHub, phpMyAdmin). |
 | `src/main/ipc` | Handlers IPC et événements temps réel. |
@@ -74,6 +74,29 @@ désactivée avec une erreur. À la fermeture, l’application attend la fin de 
 sauvegarde en cours (15 s au maximum) avant de fermer SSH et la base. La suppression
 d’un VPS supprime ses planifications.
 
+## Surveillance régulière
+
+Le processus principal démarre un second planificateur local (`monitorService`) qui vérifie
+chaque minute si l’intervalle configuré est écoulé (5 minutes par défaut, 1 à 1440 minutes,
+réglage `monitoringIntervalMin`). Lors d’un contrôle, il collecte l’état des services installés
+(`serviceManager.listServices`), sonde les sites connus (domaines de la table `domains` et
+domaines des installations réussies non désinstallées) en HTTPS puis HTTP, vérifie leur
+certificat TLS (`domainService.checkCert`), puis lit les planifications actives en échec et les
+sauvegardes en échec. Le dernier état de chaque cible est conservé dans `monitoring_state`
+(clé, catégorie, statut `ok`/`alert`/`unknown`, code, niveau, message, détail, date `since`).
+
+Les alertes sont stockées dans `notifications` (clé de dédoublonnage unique `dedup_key`) et
+diffusées au renderer par l’événement `notification`. Une notification n’est créée que lorsque
+la cible passe en alerte ou change de code d’alerte ; un retour à l’état normal ajoute une
+activité de rétablissement ; les clés de dédoublonnage des notifications résolues sont libérées
+pour permettre une nouvelle alerte en cas de récidive. Les échecs de sauvegarde (création
+manuelle, planification, téléchargement ou vérification) créent aussi leur notification
+immédiatement, avec la même clé que le contrôle régulier pour éviter les doublons ; la colonne
+`backups.failed_at` horodate chaque tentative en échec. Les notifications Windows et les toasts respectent le réglage `notifications` ;
+les lignes restent consultables dans la cloche et la page **Surveillance** (lecture
+individuelle ou globale, audit `monitoring.notify`). À la fermeture, l’application attend la fin
+du contrôle en cours (15 s au maximum) avant de fermer SSH et la base.
+
 ## Mises à jour des services
 
 `serviceManager.updateService` relit les paramètres chiffrés de l’installation et exécute les
@@ -104,5 +127,5 @@ générique (saut de version majeur, fichier Compose téléchargé ou version é
 
 ## Limites connues
 
-- Mise à jour manuelle requise pour Pterodactyl Panel, les bases de données (MariaDB, MySQL, PostgreSQL), les paquets système (Apache, Nginx, Redis, Caddy, WireGuard, Docker Engine/Compose) et les piles Nextcloud, GitLab, FeatherPanel et Silo ; Adminer, phpMyAdmin, Wings et les 12 piles Docker Compose éligibles se mettent à jour depuis l’application (téléchargement d’image et recréation des conteneurs pour Compose).
+- Mise à jour manuelle requise pour les bases de données (MariaDB, MySQL, PostgreSQL), les paquets système (Apache, Nginx, Redis, Caddy, WireGuard, Docker Engine/Compose) et les piles Nextcloud, GitLab, FeatherPanel et Silo ; Adminer, phpMyAdmin, Wings, Pterodactyl Panel et les 15 piles Docker Compose éligibles se mettent à jour depuis l’application (téléchargement d’image et recréation des conteneurs pour Compose).
 - Désinstallation manuelle requise pour les bases de données (MariaDB, MySQL, PostgreSQL) et Docker Engine/Compose ; les autres services natifs (y compris Pterodactyl Panel, en conservant la base `panel` et les services partagés) et les piles Docker Compose se désinstallent depuis l’application.

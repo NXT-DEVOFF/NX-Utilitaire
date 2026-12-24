@@ -1,313 +1,472 @@
 <p align="center">
-  <img src="assets/banner.png" alt="NX-UTILITAIRE — Vos VPS en SSH. Vos services déployés." width="100%">
+  <img src="assets/banner.png" alt="NX-UTILITAIRE — Your VPS over SSH. Your services deployed." width="100%">
 </p>
 
 # NX-UTILITAIRE
 
-**Tous vos déploiements VPS, dans un seul outil.**
+**All your VPS deployments, in one tool.**
 
-Application Windows (Electron + React + TypeScript) pour administrer des VPS en SSH
-et exécuter des installations réelles et automatisées : Docker, Docker Compose,
+Windows application (Electron + React + TypeScript) to administer VPS servers over SSH
+and run real, automated installations: Docker, Docker Compose,
 Pterodactyl Panel, Pterodactyl Wings, FeatherPanel, Nginx, Nginx Proxy Manager,
 Traefik, Caddy, Apache, phpMyAdmin, Adminer, MariaDB, MySQL, PostgreSQL, Redis,
-Portainer, Watchtower, Uptime Kuma, Grafana, Prometheus, Netdata, Beszel, Nextcloud,
-Vaultwarden, WireGuard, Cloudflare Tunnel, Silo (stockage S3), Gitea, GitLab
-(30 modules réels).
+Portainer, Watchtower, Dockge, Uptime Kuma, Grafana, Prometheus, Netdata, Beszel, Nextcloud,
+Vaultwarden, WireGuard, Cloudflare Tunnel, Silo (S3 storage), Gitea, GitLab, Jellyfin, n8n
+(33 real modules).
 
-- Interface française, thème noir sobre (surfaces neutres, accent gris clair).
-- Éditeur : **NX**.
-- Version : 1.0.0.
-- Licence : projet propriétaire, tous droits réservés.
+- French and English interface, sober dark theme by default (neutral surfaces, light-gray accent) and light theme.
+- Publisher: **NX**.
+- Version: 1.1.0.
+- License: proprietary project, all rights reserved.
 
-## Exécutables (après compilation)
+## Executables (after build)
 
-Après compilation (`npm run dist`) :
+After building (`npm run dist`):
 
-- `release/NX-UTILITAIRE-Setup.exe` — installateur Windows (raccourcis Bureau et
-  menu Démarrer, désinstallation, conservation des données lors des mises à jour).
-- `release/NX-UTILITAIRE-Portable.exe` — version portable.
+- `release/NX-UTILITAIRE-Setup.exe` — Windows installer (Desktop and
+  Start menu shortcuts, uninstall, data kept across updates).
+- `release/NX-UTILITAIRE-Portable.exe` — portable version.
 
-## Intégration continue
+## Continuous integration
 
-Le workflow GitHub Actions `.github/workflows/ci.yml` lance `npm run typecheck` et
-`npm test` à chaque push sur `main` et à chaque pull request vers `main`.
+The GitHub Actions workflow `.github/workflows/ci.yml` runs `npm run typecheck` and
+`npm test` on every push to `main` and on every pull request to `main`.
 
-Sur un tag `v*`, il reconstruit `NX-UTILITAIRE-Setup.exe` et `NX-UTILITAIRE-Portable.exe`
-(versions non signées), les joint à la release GitHub du tag avec
-`scripts/release-github.mjs` et met à jour dans ses notes le tableau des tailles et
-empreintes SHA-256. Si la release n’existe pas encore, elle est créée en brouillon puis
-publiée une fois les fichiers joints ; un brouillon existant pour le tag est publié de
-la même façon. Relancer le workflow sur un tag remplace les fichiers joints et
-actualise leurs empreintes dans les notes.
+On a `v*` tag, it rebuilds `NX-UTILITAIRE-Setup.exe` and `NX-UTILITAIRE-Portable.exe`
+(unsigned builds), attaches them to the GitHub release for the tag with
+`scripts/release-github.mjs`, and updates the size and SHA-256 fingerprint table in its
+release notes. If the release does not exist yet, it is created as a draft and then
+published once the files are attached; an existing draft for the tag is published the
+same way. Re-running the workflow on a tag replaces the attached files and updates
+their fingerprints in the notes.
 
-## Démarrage rapide (développement)
+## Quick start (development)
 
-Prérequis : Windows 10/11 x64, Node.js 20 ou plus récent, npm.
+Requirements: Windows 10/11 x64, Node.js 20 or newer, npm.
 
 ```bash
 npm install
-npm run dev          # lance l'application en mode développement
-npm run typecheck    # vérifie TypeScript (main + renderer)
-npm test             # tests unitaires Vitest
-npm run build        # compile main, preload et renderer dans out/
-npm run dist         # construit l'installateur et la version portable (release/)
-npm run icons        # régénère resources/icon.ico, resources/icon.png et assets/logo.svg
-npm run brand        # régénère assets/logo.png et assets/banner.png depuis les SVG (Chrome ou Edge requis)
+npm run dev          # starts the application in development mode
+npm run typecheck    # checks TypeScript (main + renderer)
+npm test             # Vitest unit tests
+npm run test:visual  # builds, then runs the visual test (English + light theme, screenshots in tests/.tmp/visual)
+npm run build        # compiles main, preload and renderer into out/
+npm run dist         # builds the installer and portable version (release/)
+npm run icons        # regenerates resources/icon.ico, resources/icon.png and assets/logo.svg
+npm run brand        # regenerates assets/logo.png and assets/banner.png from the SVG files (Chrome or Edge required)
 ```
 
-## Utilisation
+## Usage
 
-1. **VPS** : ajoutez un serveur (adresse IP ou nom d’hôte, port, utilisateur,
-   mot de passe ou clé SSH privée). Testez la connexion. À la première connexion,
-   l’empreinte de l’hôte est mémorisée ; tout changement est signalé.
-2. **Catalogue** : choisissez un logiciel disponible, sélectionnez un ou plusieurs
-   VPS, la version, le domaine et les paramètres. L’assistant vérifie la
-   compatibilité du serveur (OS, RAM, disque, ports) avant de lancer.
-3. **Installations** : suivez les journaux en temps réel, mettez en pause,
-   reprenez ou annulez. Le résultat (URL, services, identifiants non secrets)
-   est affiché à la fin. En cas d’échec d’une pile Docker Compose, la pile
-   partielle (conteneurs, volumes, répertoire `/opt`) est supprimée automatiquement.
-4. **Services** : consultez l’état réel des services, vérifiez les mises à jour disponibles et désinstallez les services pris en charge (piles Docker Compose et services systemd dédiés : Apache, Caddy, Nginx, Redis, Adminer, phpMyAdmin, WireGuard, Wings, Pterodactyl Panel). Les bases de données et Docker Engine restent en désinstallation manuelle.
-5. **Domaines** : vérifiez DNS, ports et certificats TLS ; configurez un jeton API Cloudflare à portées limitées dans **Paramètres** pour créer l’enregistrement A du VPS, générez la configuration Nginx et SSL d’un domaine, et renouvelez ses certificats.
-6. **Sauvegardes** : sauvegarde manuelle d’un VPS (archive + dump SQL), téléchargée
-   et vérifiée par SHA-256, ou sauvegarde planifiée (quotidienne ou toutes les N heures).
-7. **Paramètres** : langue, thème, notifications, mode simulation, concurrence SSH.
+1. **VPS**: add a server (IP address or hostname, port, user,
+   password or private SSH key). Test the connection. On the first connection,
+   the host fingerprint is remembered; any change is reported.
+2. **Catalog**: choose an available software package, select one or more
+   VPS servers, the version, the domain and the settings. The wizard checks the
+   server compatibility (OS, RAM, disk, ports) before starting.
+3. **Installations**: follow the logs in real time, pause,
+   resume or cancel. The result (URL, services, non-secret credentials)
+   is displayed at the end. If a Docker Compose stack fails, the partial
+   stack (containers, volumes, `/opt` directory) is removed automatically.
+4. **Services**: view the real status of services, check available updates and uninstall supported services (Docker Compose stacks and dedicated systemd services: Apache, Caddy, Nginx, Redis, Adminer, phpMyAdmin, WireGuard, Wings, Pterodactyl Panel). Databases and Docker Engine are still uninstalled manually.
+5. **Domains**: check DNS, ports and TLS certificates; configure a scoped Cloudflare API token in **Settings** to create the VPS A record, generate the Nginx and SSL configuration for a domain, and renew its certificates.
+6. **Backups**: manual backup of a VPS (archive + SQL dump), downloaded
+   and verified with SHA-256, or scheduled backup (daily or every N hours).
+7. **Monitoring**: regular checks of services, sites, certificates and backups,
+   with notifications when a service is down, a site is unavailable, a certificate is close
+   to expiry or a backup fails.
+8. **Settings**: language, theme, notifications, simulation mode, SSH concurrency.
 
-### Mode simulation
+### Simulation mode
 
-Le mode simulation (activé dans les paramètres ou au moment de la confirmation)
-génère le plan et simule son exécution sans se connecter au VPS. Il ne modifie
-rien sur le serveur.
+Simulation mode (enabled in the settings or at confirmation time)
+generates the plan and simulates its execution without connecting to the VPS. It changes
+nothing on the server.
 
-## Sécurité
+## Security
 
-- Architecture Electron sécurisée : `contextIsolation`, preload isolé, renderer
-  sans accès Node ; seuls des canaux IPC explicitement autorisés sont exposés.
-- Secrets chiffrés avec DPAPI (Electron `safeStorage`). Les mots de passe et clés
-  ne sont jamais écrits dans les journaux (masquage systématique).
-- Les valeurs saisies ne sont jamais concaténées dans les commandes shell :
-  validation en liste blanche puis variables d’environnement `NX_*` transmises
-  dans un fichier `0600` supprimé après chaque étape.
-- Vérification de l’empreinte SSH de l’hôte (protection contre l’interception).
-- Jeton API Cloudflare à portées limitées (`Zone:Read`, `DNS:Edit`) chiffré par DPAPI, jamais renvoyé ni journalisé ; aucun identifiant de compte Cloudflare n’est demandé.
-- Aucune règle de pare-feu n’est désactivée automatiquement.
+- Secure Electron architecture: `contextIsolation`, isolated preload, renderer
+  without Node access; only explicitly allowed IPC channels are exposed.
+- Secrets encrypted with DPAPI (Electron `safeStorage`). Passwords and keys
+  are never written to the logs (systematic masking).
+- Entered values are never concatenated into shell commands:
+  allow-list validation, then `NX_*` environment variables passed
+  in a `0600` file deleted after each step.
+- SSH host fingerprint verification (protection against man-in-the-middle interception).
+- Scoped Cloudflare API token (`Zone:Read`, `DNS:Edit`) encrypted with DPAPI, never returned or logged; no Cloudflare account credentials are requested.
+- No firewall rule is disabled automatically.
 
-Détails : [documentation/ARCHITECTURE.md](documentation/ARCHITECTURE.md).
+Details: [documentation/ARCHITECTURE.md](documentation/ARCHITECTURE.md).
 
-## Logiciels pris en charge
+## Supported software
 
-| Logiciel | Statut | Remarque |
+| Software | Status | Notes |
 |---|---|---|
-| Docker | Disponible | Dépôt officiel `get.docker.com` |
-| Docker Compose | Disponible | Plugin officiel |
-| MariaDB | Disponible | Paquet de la distribution |
-| MySQL | Disponible | Paquet `mysql-server` Ubuntu ou dépôt officiel Oracle MySQL 8.4 LTS sur Debian |
-| PostgreSQL | Disponible | Paquets de la distribution ; rôle et base créés, écoute locale ou distante (scram-sha-256) |
-| Redis | Disponible | Paquet de la distribution |
-| Nginx | Disponible | Hôte virtuel + Let’s Encrypt facultatif |
-| Nginx Proxy Manager | Disponible | Docker Compose officiel |
-| Traefik | Disponible | Docker Compose officiel (`traefik:v3.8`), tableau de bord et API protégés par HTTP Basic |
-| Caddy | Disponible | Dépôt APT officiel Caddy ; HTTPS automatique dès qu’un domaine est renseigné |
-| Apache | Disponible | Paquet `apache2` Ubuntu / Debian |
-| phpMyAdmin | Disponible | Archive officielle `files.phpmyadmin.net` |
-| Adminer | Disponible | Fichier PHP unique officiel `vrana/adminer`, Nginx + PHP-FPM, authentification HTTP, HTTPS facultatif |
-| Pterodactyl Panel | Disponible | Release GitHub officielle `pterodactyl/panel` |
-| Pterodactyl Wings | Disponible | Binaire et `wings configure` officiels |
-| FeatherPanel | Disponible | Docker Compose officiel (branche main), port 4831 ; domaine facultatif avec Nginx (modèle officiel) et HTTPS Let’s Encrypt ; premier compte inscrit = administrateur |
-| Portainer CE | Disponible | Docker Compose officiel |
-| Watchtower | Disponible | Image du fork maintenu `nickfedor/watchtower` ; mode opt-in par étiquette, nettoyage des anciennes images |
-| Uptime Kuma | Disponible | Docker Compose officiel |
-| Grafana | Disponible | Docker Compose officiel |
-| Prometheus | Disponible | Docker Compose officiel |
-| Netdata | Disponible | Docker Compose officiel (`netdata/netdata:stable`) |
-| Beszel | Disponible | Hub Docker Compose officiel (`henrygd/beszel`) |
-| Nextcloud | Disponible | Pile officielle `nextcloud:apache` + MariaDB + Redis + cron |
-| Vaultwarden | Disponible | `vaultwarden/server` : accès par sous-domaine avec Nginx et Let’s Encrypt facultatif, ou écoute locale 127.0.0.1 pour un reverse proxy HTTPS externe |
-| WireGuard | Disponible | `wireguard-tools`, interface wg0 via wg-quick, clé publique du client fournie |
-| Cloudflare Tunnel | Disponible | `cloudflare/cloudflared` avec jeton de tunnel (connexion sortante uniquement) |
-| Silo (stockage S3) | Disponible | `docker.io/pgsty/silo` : fork communautaire maintenu de MinIO (MinIO Community n’est plus distribué) |
-| Gitea | Disponible | `docker.gitea.com/gitea:latest`, base SQLite |
-| GitLab | Disponible | `gitlab/gitlab-ce:latest` (4 Go de RAM minimum, 8 Go recommandés, 10 Go de disque ; premier démarrage jusqu’à 15 minutes) |
+| Docker | Available | Official repository `get.docker.com` |
+| Docker Compose | Available | Official plugin |
+| MariaDB | Available | Distribution package |
+| MySQL | Available | Ubuntu `mysql-server` package or official Oracle MySQL 8.4 LTS repository on Debian |
+| PostgreSQL | Available | Distribution packages; role and database created, local or remote listening (scram-sha-256) |
+| Redis | Available | Distribution package |
+| Nginx | Available | Virtual host + optional Let’s Encrypt |
+| Nginx Proxy Manager | Available | Official Docker Compose |
+| Traefik | Available | Official Docker Compose (`traefik:v3.8`), dashboard and API protected by HTTP Basic |
+| Caddy | Available | Official Caddy APT repository; automatic HTTPS as soon as a domain is set |
+| Apache | Available | Ubuntu / Debian `apache2` package |
+| phpMyAdmin | Available | Official archive `files.phpmyadmin.net` |
+| Adminer | Available | Official single PHP file `vrana/adminer`, Nginx + PHP-FPM, HTTP authentication, optional HTTPS |
+| Pterodactyl Panel | Available | Official GitHub release `pterodactyl/panel` |
+| Pterodactyl Wings | Available | Official binary and `wings configure` |
+| FeatherPanel | Available | Official Docker Compose (main branch), port 4831; optional domain with Nginx (official template) and Let’s Encrypt HTTPS; first registered account = administrator |
+| Portainer CE | Available | Official Docker Compose |
+| Watchtower | Available | Image from the maintained fork `nickfedor/watchtower`; label-based opt-in mode, cleanup of old images |
+| Dockge | Available | Official Docker Compose (`louislam/dockge:1`), port 5001, stacks stored in `/opt/stacks` and kept on uninstall |
+| Uptime Kuma | Available | Official Docker Compose |
+| Grafana | Available | Official Docker Compose |
+| Prometheus | Available | Official Docker Compose |
+| Netdata | Available | Official Docker Compose (`netdata/netdata:stable`) |
+| Beszel | Available | Official Docker Compose hub (`henrygd/beszel`) |
+| Nextcloud | Available | Official stack `nextcloud:apache` + MariaDB + Redis + cron |
+| Vaultwarden | Available | `vaultwarden/server`: subdomain access with Nginx and optional Let’s Encrypt, or local 127.0.0.1 listening for an external HTTPS reverse proxy |
+| WireGuard | Available | `wireguard-tools`, wg0 interface via wg-quick, client public key supplied |
+| Cloudflare Tunnel | Available | `cloudflare/cloudflared` with a tunnel token (outbound connection only) |
+| Silo (S3 storage) | Available | `docker.io/pgsty/silo`: maintained community fork of MinIO (MinIO Community is no longer distributed) |
+| Gitea | Available | `docker.gitea.com/gitea:latest`, SQLite database |
+| GitLab | Available | `gitlab/gitlab-ce:latest` (4 GB RAM minimum, 8 GB recommended, 10 GB disk; first start up to 15 minutes) |
+| Jellyfin | Available | Official Docker Compose (`jellyfin/jellyfin:latest`), port 8096, configuration, cache and media in `/opt/jellyfin` |
+| n8n | Available | Official Docker Compose (`docker.n8n.io/n8nio/n8n:latest`), port 5678, persistent data in `/opt/n8n/n8n_data`, public URL configured for IP or domain access |
 
-**Remplacement de MinIO par Silo :** le MinIO Community n’est plus distribué (dépôt GitHub archivé, images Docker retirées). Le catalogue propose à la place **Silo (stockage S3)**, fork communautaire maintenu par PGSTY qui conserve l’API S3, la console web et les variables `MINIO_*`.
+**Replacing MinIO with Silo:** MinIO Community is no longer distributed (GitHub repository archived, Docker images removed). The catalog offers **Silo (S3 storage)** instead, a community fork maintained by PGSTY that keeps the S3 API, the web console and the `MINIO_*` variables.
 
-Compatibilité des systèmes : les modules utilisent APT ou DNF avec systemd. Sont reconnues Ubuntu, Debian et leurs dérivés (Linux Mint, Pop!_OS, elementary OS, Zorin OS, LMDE), AlmaLinux, Rocky Linux, RHEL, CentOS, Oracle Linux et Fedora. Pterodactyl accepte Ubuntu 22.04 / 24.04 / 26.04 et Debian 11 à 13 (Debian 12+ pour la version 2.x) ; MySQL accepte Ubuntu 22.04 / 24.04 / 26.04 et Debian 11 à 13. Les distributions sans APT ni DNF (Arch Linux, Alpine, openSUSE, Kali…) ne sont pas prises en charge.
+OS compatibility: the modules use APT or DNF with systemd. Ubuntu, Debian and their derivatives (Linux Mint, Pop!_OS, elementary OS, Zorin OS, LMDE), AlmaLinux, Rocky Linux, RHEL, CentOS, Oracle Linux and Fedora are supported. Pterodactyl supports Ubuntu 22.04 / 24.04 / 26.04 and Debian 11 to 13 (Debian 12+ for version 2.x); MySQL supports Ubuntu 22.04 / 24.04 / 26.04 and Debian 11 to 13. Distributions without APT or DNF (Arch Linux, Alpine, openSUSE, Kali…) are not supported.
 
-Les 30 entrées du catalogue disposent d’un module d’installation réel. La mise à jour en un
-clic est disponible pour Adminer, phpMyAdmin, Wings et 12 piles Docker Compose ; les autres
-services restent mis à jour manuellement.
+All 33 catalog entries have a real installation module. One-click
+updates are available for Adminer, phpMyAdmin, Wings, Pterodactyl Panel and 15 Docker Compose stacks;
+the other services are still updated manually.
 
-## Fonctions avancées
+## Advanced features
 
-Ces fonctions sont disponibles dans l’application :
+These features are available in the application:
 
-- Intégration Cloudflare API (jeton à portées limitées uniquement, jamais d’identifiants de compte) — configurez le jeton dans **Paramètres**, puis créez ou mettez à jour l’enregistrement A du VPS depuis **Domaines** (bouton « DNS Cloudflare »).
-- Génération automatique des configurations Nginx et SSL — depuis chaque domaine (bouton « Nginx + SSL ») : proxy inverse vers un port local du VPS et certificat Let’s Encrypt facultatif.
-- Renouvellement des certificats depuis l’application — depuis chaque domaine (bouton « Renouveler le certificat ») avec Certbot, puis rechargement de Nginx.
+- Cloudflare API integration (scoped token only, never account credentials) — configure the token in **Settings**, then create or update the VPS A record from **Domains** (the “Cloudflare DNS” button).
+- Pterodactyl / Wings node assistant — from the Pterodactyl Wings installation wizard (the “Create node in panel” button, with a single VPS selected): creates the location if needed, the node and the allocations through the panel Application API, generates the Wings configuration (ID, token, ports, allocations) and fills in the Wings wizard. The API key is never saved; the token and configuration are hidden by default and never logged. See the dedicated section below.
+- Automatic generation of Nginx and SSL configurations — from each domain (the “Nginx + SSL” button): reverse proxy to a local port on the VPS and optional Let’s Encrypt certificate.
+- Certificate renewal from the application — from each domain (the “Renew certificate” button) with Certbot, then reloading Nginx.
+- Regular monitoring — **Monitoring** page: status of services, sites, certificates and backups, alerts when a service is down, a site is unavailable, a certificate is near expiry or expired, or a backup fails, with notifications in the bell, toasts and Windows notifications. See the dedicated section below.
 
-## Sauvegardes planifiées
+## Scheduled backups
 
-Depuis **Sauvegardes**, créez une planification pour un VPS : quotidienne à une heure choisie ou toutes les N heures (1 à 168 h), avec les mêmes éléments qu’une sauvegarde manuelle. L’application vérifie chaque minute les planifications dues tant qu’elle est ouverte (le poste doit rester allumé) et crée une sauvegarde normale : archive sur le VPS, téléchargeable et vérifiable par SHA-256. Chaque planification affiche la prochaine exécution, le dernier résultat et l’erreur éventuelle. Les sauvegardes automatiques ne sont pas téléchargées et aucun cron n’est installé sur le VPS. Aucune purge automatique n’est faite : supprimez les anciennes archives (bouton Supprimer) pour ne pas saturer le disque du VPS.
+From **Backups**, create a schedule for a VPS: daily at a chosen time or every N hours (1 to 168 h), with the same items as a manual backup. The application checks due schedules every minute while it is open (the workstation must stay on) and creates a normal backup: archive on the VPS, downloadable and verifiable with SHA-256. Each schedule shows the next run, the last result and any error. Automatic backups are not downloaded and no cron job is installed on the VPS. No automatic cleanup is done: delete old archives (the Delete button) so the VPS disk does not fill up.
 
-## Mises à jour des services
+## Regular monitoring
 
-Depuis **Services**, le bouton « Vérifier les mises à jour » interroge les sources officielles
-(GitHub, phpMyAdmin) et signale les versions plus récentes des services dont la version est
-numérique.
+The **Monitoring** page regularly checks (every 5 minutes by default, interval adjustable from 1 to 1440 minutes):
 
-- **Adminer, phpMyAdmin, Pterodactyl Wings** : le bouton « Mettre à jour » télécharge la version
-officielle, la valide et la met en place sans toucher aux autres services. La configuration du
-nœud et les données des serveurs sont conservées pour Wings ; `config.inc.php` est conservé pour
-phpMyAdmin. Le service est vérifié après l’opération et la nouvelle version est enregistrée.
-- **Piles Docker Compose éligibles** (Uptime Kuma, Grafana, Prometheus, Portainer, Traefik,
-Watchtower, Netdata, Beszel, Vaultwarden, Cloudflare Tunnel, Gitea, Nginx Proxy Manager) : le
-bouton « Mettre à jour l’image » télécharge les dernières images officielles pour les étiquettes
-déjà présentes dans le fichier Compose, puis recrée les conteneurs. Les volumes, données et
-fichiers de configuration ne sont pas supprimés ; la mise à jour attend que tous les services de
-la pile soient actifs. Les étiquettes d’image ne sont pas modifiées (par exemple `traefik:v3.8`
-ou `uptime-kuma:1`) et la comparaison de version ne s’applique pas aux étiquettes mobiles : le
-bouton reste donc disponible à tout moment.
-- **Mise à jour manuelle** : Pterodactyl Panel, bases de données (MariaDB, MySQL, PostgreSQL),
-paquets système (Apache, Nginx, Redis, Caddy, WireGuard, Docker), ainsi que Nextcloud, GitLab,
-FeatherPanel et Silo (saut de version majeur risqué, fichier Compose téléchargé ou version
-épinglée). Pterodactyl Panel affiche un bouton « Mise à jour manuelle » si une version plus
-récente est détectée ; les services système sans version numérique (`distro`, `official`) se
-mettent à jour avec le gestionnaire de paquets du VPS.
+- **Installed services**: real status over SSH (systemd or Docker Compose stack). A stopped service triggers an alert, a partially stopped service a warning; an unknown status triggers nothing.
+- **Sites**: domains registered in **Domains** and domains of installed services (excluding simulations and uninstalled services). Each site is tested over HTTPS then HTTP; a status below 500 or a redirect counts as available. The probe runs from the workstation where the application is open.
+- **TLS certificates**: verification of each site certificate on port 443. An alert is created if the certificate is expired, or if it expires within the configured number of days (14 days by default, adjustable from 1 to 90 days). An unverifiable certificate remains “unknown”.
+- **Backups**: active schedules whose last run failed, and backups recorded as failed (corrupted download or failed SHA-256 verification). In addition to the regular check, a failed manual or scheduled backup notifies immediately (creation failure, corrupted download or failed SHA-256 verification).
 
-Les opérations sont journalisées dans le journal de l’installation correspondante et dans le
-journal d’audit.
+Each alert is recorded in the notification center (bell in the top bar and **Monitoring** page), shown as a toast and sent as a Windows notification if the **Notifications** setting is enabled. An alert is not repeated on every check: a new notification is created only on a new failure or a change of alert. Recovery is recorded in the activity log. Monitoring works only while the application is open; no agent is installed on the VPS servers. The “Check now” and “Mark all as read” buttons and the settings (enable, interval, certificate threshold) are on the **Monitoring** page.
 
-## Structure du projet
+## Service updates
+
+From **Services**, the “Check for updates” button queries the official sources
+(GitHub, phpMyAdmin) and reports newer versions of services whose version is
+numeric.
+
+- **Adminer, phpMyAdmin, Pterodactyl Wings**: the “Update” button downloads the
+official version, validates it and installs it without touching other services. The node
+configuration and server data are kept for Wings; `config.inc.php` is kept for
+phpMyAdmin. The service is checked after the operation and the new version is recorded.
+- **Pterodactyl Panel**: the “Update” button first backs up the “panel” database, the
+`.env` file and the panel files to `/var/backups/nx-utilitaire/pterodactyl-panel-<date>.tar.gz`
+(root access only), then checks the official target version: `vX.Y.Z` format, newer version
+than the installed one, and the version actually contained in the `config/app.php` archive.
+  - Same major branch (1.x → 1.y or 2.x → 2.y): PHP/Composer prerequisites checked before
+    maintenance, files replaced, Composer dependencies, migrations and seed, restart.
+  - Upgrade 1.x → 2.x (installed version 1.12.0 minimum, otherwise the update is refused with a
+    clear message): official “Upgrading From 1.x” procedure with a new directory
+    `/var/www/pterodactyl-2.0`, copy of `.env`, Composer dependencies, migrations and seed, switching
+    directories while keeping the old version in `/var/www/pterodactyl-1.x`, adding the Nginx
+    `/assets/` block and restarting PHP-FPM and `pteroq`. If the migration fails before
+    the switch, the database is restored from the backup and panel 1.x is brought back online.
+  - After restart, the panel is checked: maintenance mode exited, services active (Nginx,
+    PHP-FPM, MariaDB, Redis, pteroq), deployed version, cron present and web page served. The new
+    version is recorded only if this check succeeds.
+  - Rollback: if anything fails during preparation, migration or restart (including
+    service, version and web access checks in the restart step), files and
+    database are restored automatically from the backup, the modified Nginx configuration
+    (`/assets/` block) is restored to its original state and the old version is brought back online.
+    The “back online” message is shown only if files, database, version and web access
+    are restored. If automatic restore or the final check fails, the backup
+    remains available; restore the old version manually: `systemctl stop pteroq`,
+    `mv /var/www/pterodactyl /var/www/pterodactyl-2.0`, `mv /var/www/pterodactyl-1.x /var/www/pterodactyl`,
+    `mariadb -e "DROP DATABASE panel; CREATE DATABASE panel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"`,
+    `tar -xzf /var/backups/nx-utilitaire/pterodactyl-panel-<date>.tar.gz -O panel.sql | mariadb panel`, then
+    `cd /var/www/pterodactyl && chown -R www-data:www-data . && runuser -u www-data -- php8.3 artisan up && systemctl restart php8.3-fpm pteroq.service`.
+- **Eligible Docker Compose stacks** (Uptime Kuma, Grafana, Prometheus, Portainer, Traefik,
+Watchtower, Dockge, Netdata, Beszel, Vaultwarden, Cloudflare Tunnel, Gitea, Nginx Proxy Manager,
+Jellyfin, n8n): the
+“Update image” button pulls the latest official images for the tags already present in the
+Compose file, then recreates the containers. Volumes, data and
+configuration files are not deleted; the update waits until all services in the
+stack are running. Image tags are not changed (for example `traefik:v3.8`
+or `uptime-kuma:1`) and version comparison does not apply to floating tags: the
+button therefore remains available at all times.
+- **Manual update**: databases (MariaDB, MySQL, PostgreSQL), system packages
+(Apache, Nginx, Redis, Caddy, WireGuard, Docker), as well as Nextcloud, GitLab, FeatherPanel and
+Silo (risky major version jump, downloaded Compose file or pinned version). System
+services without a numeric version (`distro`, `official`) are updated with the
+VPS package manager.
+
+All operations are logged in the corresponding installation log and in the
+audit log.
+
+## Pterodactyl / Wings node assistant
+
+In the Pterodactyl Wings installation wizard (Catalog, “Domain & settings” step),
+the “Create node in panel” button opens a wizard that uses the official Pterodactyl
+panel Application API:
+
+- it reuses an existing location (first location, or short name if supplied) or creates it;
+- it creates the node (name, FQDN, HTTP/HTTPS protocol, reverse proxy, memory, disk, API and
+  SFTP ports);
+- it creates the allocations (IPv4 address and ports, for example `25565-25575`);
+- it retrieves the Wings configuration (node ID, UUID, token, ports, allocations), displays it and
+  generates the `config.yml` file; the ID, token and panel address are copied into
+  the Wings wizard.
+
+Requirements: an Application API key created in the panel (Admin → Application API) with read
+and write access to Locations, Nodes and Allocations. The key stays in memory during the
+request and is cleared when the wizard closes: it is neither saved nor logged. The
+node token is a secret, hidden by default in the interface (including in the configuration
+YAML; the reveal button shows it so you can copy the token or the full configuration)
+and never written to the logs or audit log. The wizard never deletes any node; it
+does not replace the Wings installation. It requires a single selected VPS: each Wings VPS must
+have its own node and its own token.
+
+## Project structure
 
 ```
-src/main/        processus principal (SSH, déploiement, sécurité, base, IPC…)
-src/preload/     pont sécurisé window.nx
-src/renderer/    interface React + Tailwind
-src/shared/      types, interfaces, validateurs, catalogue
-installers/      modules d'installation réels (29 dossiers ; docker/ exporte Docker et Docker Compose)
-scripts/         génération des icônes, tests de fumée de l'interface empaquetée
-resources/       icônes de l'application
-assets/          logo et bannière (SVG + PNG)
+src/main/        main process (SSH, deployment, security, database, IPC…)
+src/preload/     secure window.nx bridge
+src/renderer/    React + Tailwind interface
+src/shared/      types, interfaces, validators, catalog
+installers/      real installation modules (32 folders; docker/ exports Docker and Docker Compose)
+scripts/         icon generation, smoke tests for the packaged interface
+resources/       application icons
+assets/          logo and banner (SVG + PNG)
 documentation/   architecture
-tests/           tests Vitest
+tests/           Vitest tests
 ```
 
 ## Tests
 
-`npm test` exécute les tests Vitest : validateurs et échappement shell, masquage
-des secrets, cohérence catalogue/registre, plans de tous les installateurs
-(paramètres valides, syntaxe `bash -n`, absence de secret dans les scripts),
-étapes de désinstallation, vérifications finales, règles Pterodactyl, Wings,
-phpMyAdmin, Nginx Proxy Manager, MySQL, Redis et des 15 nouveaux services (PostgreSQL,
+`npm test` runs the Vitest tests: validators and shell escaping, secret masking,
+catalog/registry consistency, plans for all installers
+(valid parameters, `bash -n` syntax, no secrets in the scripts),
+uninstall steps, final checks, the Dockge, Jellyfin and n8n modules (included in the 33 modules
+and 15 one-click Docker Compose updates), Pterodactyl, Wings,
+phpMyAdmin, Nginx Proxy Manager, MySQL, Redis and the 15 new services (PostgreSQL,
 Adminer, Traefik, Caddy, Apache, Watchtower, Netdata, Beszel, Nextcloud, Vaultwarden,
-WireGuard, Cloudflare Tunnel, Silo, Gitea, GitLab), analyse des ports et des métriques
-VPS, SSH (mot de passe, clé, empreinte d’hôte, erreurs), versions officielles et
-mises à jour, script de sauvegarde, moteur de déploiement (simulation complète,
-récupération au démarrage, annulation, reprise réelle en simulation, règles d’état),
-paramètres, domaines, sauvegardes (création, refus d’une réponse distante invalide,
-téléchargement avec contrôle SHA-256, vérification distante et locale, suppression,
-planifications : validation, calcul de la prochaine exécution, exécution des échéances,
-échec enregistré, exécution manuelle, nettoyage à la suppression du VPS)
-et gestion des services (état, actions, désinstallation d’une pile Docker et d’un service
-systemd natif, contrôle des mises à jour) avec SSH simulé.
+WireGuard, Cloudflare Tunnel, Silo, Gitea, GitLab), port and VPS metric
+analysis, SSH (password, key, host fingerprint, errors), official versions and
+updates, backup script, deployment engine (full simulation,
+recovery on startup, cancellation, real resume in simulation, state rules),
+settings, domains, backups (creation, rejection of an invalid remote response,
+download with SHA-256 check, remote and local verification, deletion,
+schedules: validation, next-run calculation, due-run execution,
+failure recording, manual run, cleanup on VPS deletion, failure notifications),
+regular monitoring (stopped or partially running services, unavailable sites, certificates close
+to expiry or expired, failed backups, deduplication, recovery, reading
+notifications, settings and interval, local HTTP probe),
+Pterodactyl / Wings node assistant (creating the location, node, allocations and
+Wings configuration, validation, API errors without leaking the key, YAML)
+and service management (status, actions, uninstalling a Docker stack and a native
+systemd service, update checking, automatic rollback of Pterodactyl updates
+when migration or restart fails) with simulated SSH.
 
-Tests de fumée de l’exécutable Windows empaqueté (facultatifs, profil temporaire,
-aucun VPS contacté) : `node scripts/smoke-ui.mjs` (tableau de bord + liste réelle
-des logiciels disponibles) et `node scripts/smoke-wizard.mjs` (ouverture de
-l’assistant d’installation). Ils nécessitent `release/win-unpacked` (issu de
+The simple visual test (`npm run test:visual`, or `node scripts/visual-test.mjs` after
+`npm run build`) runs the built interface in Electron with a fake `window.nx` API. It
+switches the application to English and the light theme from **Settings**, visits every
+page and opens the notification panel, saves one screenshot per page in
+`tests/.tmp/visual`, and fails on console errors, leftover French text or WCAG text-contrast
+issues. Files: `scripts/visual-test.mjs`, `tests/visual/main.cjs` and
+`tests/visual/preload.cjs`. It never contacts a VPS and leaves user data untouched.
+
+Smoke tests for the packaged Windows executable (optional, temporary profile,
+no VPS contacted): `node scripts/smoke-ui.mjs` (dashboard + real list
+of available software) and `node scripts/smoke-wizard.mjs` (opening the
+installation wizard). They require `release/win-unpacked` (from
 `npm run dist`).
 
-## Vérifier sur un vrai VPS
+## Verify on a real VPS
 
-Les tests unitaires ne se connectent à aucun serveur. Quatre tests d’intégration réels sont
-fournis : `tests/live-vps.test.ts`, `tests/live-vps-extra.test.ts`,
-`tests/live-vps-services.test.ts` et `tests/live-pterodactyl-domain.test.ts`. Ils sont
-ignorés par défaut. Ils utilisent le vrai code de l’application (SSH, SFTP, moteur de
-déploiement, installateurs, services, sauvegardes) et installent réellement des
-logiciels sur le serveur cible. Utilisez un VPS de test Debian 12 avec un compte root
-par mot de passe et lancez les trois premiers fichiers l’un après l’autre (pas en parallèle) :
+The unit tests never connect to any server. Eight real integration tests are
+provided: `tests/live-vps.test.ts`, `tests/live-vps-extra.test.ts`,
+`tests/live-vps-services.test.ts`, `tests/live-pterodactyl-domain.test.ts`,
+`tests/live-pterodactyl-update.test.ts`, `tests/live-pterodactyl-update-failures.test.ts`,
+`tests/live-vaultwarden-domain.test.ts` and `tests/live-cloudflare-dns.test.ts`. They are
+skipped by default. They use the real application code (SSH, SFTP, deployment
+engine, installers, services, backups) and really install software
+on the target server. Use a Debian 12 test VPS with a root account
+using a password and run the first three files one after another (not in parallel):
 
 ```bash
-NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='mot-de-passe' \
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
   npx vitest run tests/live-vps.test.ts
-NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='mot-de-passe' \
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
   npx vitest run tests/live-vps-extra.test.ts
-NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='mot-de-passe' \
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
   npx vitest run tests/live-vps-services.test.ts
 ```
 
-Le premier vérifie la connexion SSH, la détection du système, l’installation réelle de
-Docker, d’Uptime Kuma (Docker Compose, interface web, redémarrage, désinstallation), de
-Redis (dépôts Debian, systemd, arrêt, redémarrage et désinstallation), de MariaDB (base
-et utilisateur SQL créés) et de FeatherPanel en accès direct par IP (Compose officiel,
-attente de démarrage, désinstallation complète).
+The first test checks the SSH connection, OS detection, the real installation of
+Docker, Uptime Kuma (Docker Compose, web interface, restart, uninstall),
+Redis (Debian repositories, systemd, stop, restart and uninstall), MariaDB (SQL
+database and user created) and FeatherPanel in direct IP access mode (official
+Compose, waiting for startup, full uninstall).
 
-Le second vérifie que le préflight réel de MySQL et de Pterodactyl accepte Debian 12,
-l’installation réelle de Portainer CE (HTTPS 9443),
-de Grafana (santé et connexion administrateur), de Prometheus, de Nginx Proxy Manager
-(compte administrateur créé au démarrage, API), de phpMyAdmin sans SSL (Nginx,
-PHP-FPM, authentification HTTP) et de Nginx, puis la désinstallation des piles Docker, de
-phpMyAdmin et de Nginx par le flux réel de l’application.
-Il crée aussi une vraie sauvegarde (configurations et dump SQL), la vérifie, la
-télécharge par SFTP avec contrôle SHA-256 et la supprime.
+The second test checks that the real MySQL and Pterodactyl preflight accepts Debian 12,
+the real installation of Portainer CE (HTTPS 9443),
+Grafana (health and administrator login), Prometheus, Nginx Proxy Manager
+(administrator account created on startup, API), phpMyAdmin without SSL (Nginx,
+PHP-FPM, HTTP authentication) and Nginx, then the uninstallation of the Docker stacks,
+phpMyAdmin and Nginx through the application’s real flow.
+It also creates a real backup (configurations and SQL dump), verifies it,
+downloads it over SFTP with SHA-256 verification and deletes it.
 
-Le troisième installe, vérifie et retire les 15 services ajoutés au catalogue :
-PostgreSQL (rôle et base créés, connexion SQL, écoute locale), Apache (port
-personnalisé), Caddy (dépôt APT officiel, site statique), Adminer (HTTP Basic,
-page PHP, phpMyAdmin intact), Traefik v3.8 (tableau de bord et API protégés,
-refus 401 sans identifiants), Watchtower (fork `nickfedor`, mode opt-in), Netdata
-(`/api/v1/info`), Beszel (hub, `/api/health`), Vaultwarden (écoute `127.0.0.1`,
-`/alive`), Silo (santé S3, refus anonyme, requête S3 signée, console), Gitea
-(`/api/healthz`, port SSH Git), WireGuard (interface `wg0`, pair, permissions 600,
-NAT), Cloudflare Tunnel (refus d’un jeton invalide sans journaliser le jeton),
-Nextcloud (pile apache + MariaDB + Redis + cron, `installed: true`) et GitLab CE
-(page de connexion `/users/sign_in`, compte root initial, ports 8929/2424). Les piles Docker sont
-désinstallées par le flux réel de l’application ; Apache, Caddy, Adminer et WireGuard
-sont désinstallés par ce même flux ; PostgreSQL (base de données) reste en nettoyage manuel.
+The third test installs, verifies and removes the 15 services added to the catalog:
+PostgreSQL (role and database created, SQL connection, local listening), Apache (custom
+port), Caddy (official APT repository, static site), Adminer (HTTP Basic,
+PHP page, phpMyAdmin intact), Traefik v3.8 (dashboard and API protected,
+401 without credentials), Watchtower (`nickfedor` fork, opt-in mode), Netdata
+(`/api/v1/info`), Beszel (hub, `/api/health`), Vaultwarden (listening on `127.0.0.1`,
+`/alive`), Silo (S3 health, anonymous refusal, signed S3 request, console), Gitea
+(`/api/healthz`, Git SSH port), WireGuard (`wg0` interface, peer, 600 permissions,
+NAT), Cloudflare Tunnel (invalid token refused without logging the token),
+Nextcloud (apache + MariaDB + Redis + cron stack, `installed: true`) and GitLab CE
+(`/users/sign_in` login page, initial root account, ports 8929/2424). Docker stacks are
+uninstalled through the application’s real flow; Apache, Caddy, Adminer and WireGuard
+are uninstalled through the same flow; PostgreSQL (database) remains for manual cleanup.
 
-Les piles Docker (Uptime Kuma, FeatherPanel, Portainer, Grafana, Prometheus, Nginx
+The Docker stacks (Uptime Kuma, FeatherPanel, Portainer, Grafana, Prometheus, Nginx
 Proxy Manager, Traefik, Watchtower, Netdata, Beszel, Vaultwarden, Silo, Gitea,
-Nextcloud, GitLab), Redis, phpMyAdmin et Nginx sont désinstallés à la fin, même en cas
-d’échec après leur installation ; Docker, MariaDB (avec la base de test `nx_test_db`),
-PHP-FPM et PostgreSQL (base de données) restent installés sur le serveur de test.
+Nextcloud, GitLab), Redis, phpMyAdmin and Nginx are uninstalled at the end, even if
+a failure occurs after their installation; Docker, MariaDB (with the `nx_test_db` test
+database), PHP-FPM and PostgreSQL (database) remain installed on the test server.
 
-Le quatrième test, `tests/live-pterodactyl-domain.test.ts`, vérifie l’installation réelle
-de Pterodactyl en mode domaine + HTTPS sur une cible jetable Ubuntu 22.04 / 24.04 / 26.04 ou Debian 12 / 13. La
-cible doit avoir un accès SSH root par mot de passe, les ports 80 et 443 joignables
-depuis Internet et un domaine public qui pointe vers elle. Le test ne désinstalle pas
-Pterodactyl à la fin : utilisez une cible neuve ou réinstallez-la après le test (la
-désinstallation depuis Services retire le panel, le worker, le cron et le site Nginx,
-mais conserve MariaDB, Redis, PHP-FPM, Nginx et la base « panel »). Il contrôle le
-certificat Let’s Encrypt réel, l’accès HTTPS externe et le renouvellement automatique
-avec `certbot renew --dry-run`. Indiquez `NX_LIVE_DOMAIN` (sinon l’adresse IPv4 de la
-cible est utilisée via `sslip.io`, par exemple `203-0-113-10.sslip.io`) et éventuellement
-`NX_PTERO_VERSION` (`v2.0.0` par défaut, par exemple `v1.15.3`) :
+The fourth test, `tests/live-pterodactyl-domain.test.ts`, checks the real installation
+of Pterodactyl in domain + HTTPS mode on a disposable Ubuntu 22.04 / 24.04 / 26.04 or Debian 12 / 13 target. The
+target must have root SSH access by password, ports 80 and 443 reachable
+from the Internet and a public domain pointing to it. At the end, the test uninstalls
+Pterodactyl from Services and verifies that the panel, worker, cron, Nginx site and
+certificate are removed, while keeping MariaDB, Redis, PHP-FPM, Nginx and the “panel”
+database. It checks the real Let’s Encrypt
+certificate, external HTTPS access and automatic renewal
+with `certbot renew --dry-run`. Set `NX_LIVE_DOMAIN` (otherwise the target’s IPv4
+address is used via `sslip.io`, for example `203-0-113-10.sslip.io`) and optionally
+`NX_PTERO_VERSION` (`v2.0.0` by default, for example `v1.15.3`):
 
 ```bash
-NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='mot-de-passe' \
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
   NX_LIVE_DOMAIN=ptero.example.com NX_PTERO_VERSION=v2.0.0 \
   npx vitest run tests/live-pterodactyl-domain.test.ts
 ```
 
-Let’s Encrypt limite à 5 certificats par semaine pour un même nom exact : avec le domaine
-`sslip.io` par défaut, réutilisez la cible ou indiquez un autre `NX_LIVE_DOMAIN` si le
-test est relancé plusieurs fois. Certbot ajoute un délai aléatoire pouvant atteindre
-8 minutes en mode non interactif : le test peut durer jusqu’à 12 minutes environ. Il
-vérifie aussi que la minuterie `certbot.timer` est activée et active ; la cible doit donc
-être un vrai système Linux (les services systemd doivent pouvoir démarrer, sans
-`policy-rc.d` bloquant).
+Let’s Encrypt is limited to 5 certificates per week for the same exact name: with the default
+`sslip.io` domain, reuse the target or set another `NX_LIVE_DOMAIN` if the
+test is run several times. Certbot adds a random delay of up to
+8 minutes in non-interactive mode: the test can last up to about 12 minutes. It
+also verifies that the `certbot.timer` timer is enabled and active; the target must therefore
+be a real Linux system (systemd services must be able to start, without
+`policy-rc.d` blocking them).
 
-Pour valider une installation réelle à la main :
+The fifth test, `tests/live-vaultwarden-domain.test.ts`, checks the real installation
+of Vaultwarden in subdomain + HTTPS mode on a disposable Debian 12 / 13 or
+Ubuntu 22.04 / 24.04 / 26.04 target. It checks the container (local listening only),
+the `/alive` endpoint, external HTTPS access, the Let’s Encrypt certificate and the
+`certbot.timer` timer, then uninstalls Vaultwarden from Services and verifies that the container,
+files, Nginx site and certificate are removed (Nginx, Docker and Certbot
+remain). Set `NX_LIVE_DOMAIN` (otherwise `vault.<ip-with-dashes>.sslip.io` for an IPv4
+target):
 
-1. Utilisez un VPS de test Ubuntu 22.04 / 24.04 / 26.04 ou Debian 12 / 13 avec un accès SSH.
-2. Ajoutez-le dans l’application, testez la connexion.
-3. Installez d’abord Docker, puis par exemple Nginx Proxy Manager ou Pterodactyl.
-4. Vérifiez l’URL finale et les services indiqués dans le résultat.
+```bash
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
+  NX_LIVE_DOMAIN=vault.example.com npx vitest run tests/live-vaultwarden-domain.test.ts
+```
 
-## Données locales
+The sixth test, `tests/live-cloudflare-dns.test.ts`, validates the Cloudflare
+integration against the real API with a scoped token (`Zone:Read`, `DNS:Edit`) and a
+test zone. It requires `NX_CLOUDFLARE_TOKEN` and `NX_CLOUDFLARE_DOMAIN` in addition to the
+target variables; use a dedicated test subdomain (for example `nx-test.example.com`), because the
+test creates, modifies and then deletes the A/CNAME records for that exact name. It checks
+invalid token refusal, token encryption, creation of the A record
+pointing to the VPS IPv4 address (without proxy), public DNS resolution, updating a
+derived record, refusal of an existing CNAME and final cleanup:
 
-- Base : `%APPDATA%/nx-utilitaire/nx-utilitaire.sqlite`
-- Journaux : `%APPDATA%/nx-utilitaire/logs/`
-- Sauvegardes : `Documents/NX-Utilitaire/Backups/`
+```bash
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PASS='password' \
+  NX_CLOUDFLARE_TOKEN='api-token' NX_CLOUDFLARE_DOMAIN=nx-test.example.com \
+  npx vitest run tests/live-cloudflare-dns.test.ts
+```
 
-La désinstallation conserve ces données ; la mise à jour les conserve également.
+The seventh test, `tests/live-pterodactyl-update.test.ts`, checks the one-click update of
+Pterodactyl Panel on a disposable target. It first installs version 1.x (`v1.15.3` by default,
+changeable with `NX_PTERO_UPDATE_FROM`) in HTTP domain mode, removes the Nginx `/assets/` block to
+reproduce an earlier installation, then runs the update from Services to the latest
+stable version (`v2.x`). It checks the backup (SQL dump, `.env` and files in
+`/var/backups/nx-utilitaire`), keeping `.env` and data, the
+`/var/www/pterodactyl-1.x` copy, the Nginx `/assets/` block, the restarted services (including `pteroq`), the
+detected version, external HTTP access and the `/assets/` files, then uninstalls the panel and
+deletes the test backup. It uses the `<ip-with-dashes>.sslip.io` domain by default:
+
+```bash
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
+  NX_LIVE_DOMAIN=ptero.example.com NX_PTERO_UPDATE_FROM=v1.15.3 \
+  npx vitest run tests/live-pterodactyl-update.test.ts
+```
+
+The eighth test, `tests/live-pterodactyl-update-failures.test.ts`, checks real Pterodactyl
+update failures on a disposable target. It installs Pterodactyl 1.x in HTTP domain mode,
+then causes two failures:
+
+- a migration failure (an SQL trigger refuses any insert into the `migrations` table): the
+  update must fail, automatically restore the 1.x database and files from the
+  backup, keep the recorded 1.x version and bring the panel back online;
+- a restart failure (the `pteroq` unit temporarily broken with `ExecStartPre=/bin/false`,
+  and the Nginx `/assets/` block removed beforehand to verify its restoration): after migration
+  and directory switching, the restart step must detect the failure, automatically restore
+  the 1.x files and database as well as the original Nginx configuration,
+  keep the recorded version; the test checks that the old panel already responds over HTTP and
+  that `artisan` works despite the `pteroq` unit still being broken, then repairs the unit and rechecks
+  panel 1.x.
+
+It also checks the full backup left by each attempt, then uninstalls the panel
+and cleans up test backups:
+
+```bash
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
+  NX_LIVE_DOMAIN=ptero.example.com NX_PTERO_UPDATE_FROM=v1.15.3 \
+  npx vitest run tests/live-pterodactyl-update-failures.test.ts
+```
+
+The Pterodactyl tests (installation and updates) use `<ip-with-dashes>.sslip.io` and the
+Vaultwarden test uses `vault.<ip-with-dashes>.sslip.io`; set different `NX_LIVE_DOMAIN` values if you
+re-run them often on the same target.
+
+To validate a real installation manually:
+
+1. Use a test VPS running Ubuntu 22.04 / 24.04 / 26.04 or Debian 12 / 13 with SSH access.
+2. Add it in the application and test the connection.
+3. Install Docker first, then for example Nginx Proxy Manager or Pterodactyl.
+4. Check the final URL and the services shown in the result.
+
+## Local data
+
+- Database: `%APPDATA%/nx-utilitaire/nx-utilitaire.sqlite`
+- Logs: `%APPDATA%/nx-utilitaire/logs/`
+- Backups: `Documents/NX-Utilitaire/Backups/`
+
+Uninstalling keeps this data; updating also keeps it.

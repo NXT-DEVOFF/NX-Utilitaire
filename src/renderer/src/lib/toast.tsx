@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
 import { cn } from './utils'
+import { t } from './i18n'
 
 type ToastTone = 'success' | 'error' | 'info' | 'warn'
 
@@ -55,7 +56,7 @@ export function ToastProvider({ enabled, children }: { enabled: boolean; childre
     <ToastContext.Provider value={api}>
       {children}
       <div className="pointer-events-none fixed right-4 top-4 z-[100] flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2.5">
-        {items.map((t) => {
+        {items.map((item) => {
           const tones: Record<ToastTone, string> = {
             success: 'border-emerald-500/25 bg-toast-success text-emerald-50',
             error: 'border-rose-500/30 bg-toast-error text-rose-50',
@@ -69,13 +70,13 @@ export function ToastProvider({ enabled, children }: { enabled: boolean; childre
             info: <Info size={17} className="mt-0.5 shrink-0 text-ink-muted" />
           }
           return (
-            <div key={t.id} className={cn('pointer-events-auto flex items-start gap-3 rounded-lg border px-3.5 py-3 shadow-xl animate-slideIn', tones[t.tone])}>
-              {icons[t.tone]}
+            <div key={item.id} className={cn('pointer-events-auto flex items-start gap-3 rounded-lg border px-3.5 py-3 shadow-xl animate-slideIn', tones[item.tone])}>
+              {icons[item.tone]}
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold leading-snug">{t.title}</p>
-                {t.message ? <p className="mt-0.5 break-words text-xs leading-relaxed opacity-80">{t.message}</p> : null}
+                <p className="text-sm font-semibold leading-snug">{item.title}</p>
+                {item.message ? <p className="mt-0.5 break-words text-xs leading-relaxed opacity-80">{item.message}</p> : null}
               </div>
-              <button onClick={() => remove(t.id)} className="rounded-md p-1 opacity-60 transition hover:bg-white/10 hover:opacity-100" aria-label="Fermer">
+              <button onClick={() => remove(item.id)} className="rounded-md p-1 opacity-60 transition hover:bg-overlay/15 hover:opacity-100" aria-label={t('Fermer')}>
                 <X size={14} />
               </button>
             </div>

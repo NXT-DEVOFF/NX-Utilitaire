@@ -1,4 +1,4 @@
-// Shared harness for the real-VPS live tests (tests/live-vps.test.ts and tests/live-vps-extra.test.ts).
+// Shared harness for the real-VPS live tests (tests/live-*.test.ts).
 // Skipped unless NX_LIVE_HOST and NX_LIVE_PASS are set. Each test file must mock 'electron' before importing it.
 // SSH, database files and settings are real; only Electron APIs are mocked by the test file.
 import fs from 'fs'
@@ -17,7 +17,15 @@ export const LIVE_USER = process.env.NX_LIVE_USER ?? 'root'
 export const LIVE_PASS = process.env.NX_LIVE_PASS ?? ''
 // Simple callable signature: no vitest internal type leaks into the exported (composite) declaration.
 type LiveSuite = (name: string, fn: () => void) => void
-export const live = (LIVE_HOST && LIVE_PASS ? describe : describe.skip) as LiveSuite
+function suiteFor(condition: boolean): LiveSuite {
+  return (LIVE_HOST && LIVE_PASS && condition ? describe : describe.skip) as LiveSuite
+}
+export const live = suiteFor(true)
+
+/** Same as `live`, with an extra condition (for example a required domain name). */
+export function liveWhen(condition: boolean): LiveSuite {
+  return suiteFor(condition)
+}
 
 export interface LiveContext {
   tmp: string
@@ -39,6 +47,9 @@ export async function setupLiveDatabase(ctx: LiveContext, vpsName: string): Prom
     theme: 'dark',
     notifications: true,
     simulationMode: false,
+    monitoringEnabled: true,
+    monitoringIntervalMin: 5,
+    certExpiryDays: 14,
     maxConcurrentSsh: 2,
     backupsDir: ctx.backupsDir,
     logsDir: path.join(ctx.tmp, 'logs'),

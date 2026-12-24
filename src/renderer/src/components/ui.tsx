@@ -2,6 +2,7 @@ import React, { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, Loader2, X } from 'lucide-react'
 import { cn } from '../lib/utils'
+import { useI18n } from '../lib/i18n'
 
 // ---------- Button ----------
 
@@ -15,10 +16,10 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-ink text-on-accent hover:bg-white active:scale-[0.98]',
-  secondary: 'border border-line bg-transparent text-ink-soft hover:border-linehi hover:bg-white/[0.04] hover:text-ink',
-  ghost: 'text-ink-muted hover:bg-white/5 hover:text-ink',
-  outline: 'border border-line bg-transparent text-ink-soft hover:border-linehi hover:bg-white/[0.04] hover:text-ink',
+  primary: 'bg-ink text-on-accent hover:bg-accent-soft active:scale-[0.98]',
+  secondary: 'border border-line bg-transparent text-ink-soft hover:border-linehi hover:bg-overlay/[0.04] hover:text-ink',
+  ghost: 'text-ink-muted hover:bg-overlay/5 hover:text-ink',
+  outline: 'border border-line bg-transparent text-ink-soft hover:border-linehi hover:bg-overlay/[0.04] hover:text-ink',
   danger: 'border border-rose-500/25 bg-rose-500/10 text-rose-200 hover:border-rose-500/40 hover:bg-rose-500/15',
   success: 'border border-emerald-500/25 bg-emerald-500/10 text-emerald-200 hover:border-emerald-500/40 hover:bg-emerald-500/15'
 }
@@ -53,7 +54,7 @@ export function Button({ variant = 'primary', size = 'md', loading, icon, classN
 type BadgeTone = 'gray' | 'green' | 'red' | 'amber' | 'violet' | 'blue' | 'sky'
 
 const BADGE_TONES: Record<BadgeTone, string> = {
-  gray: 'border-linehi bg-white/5 text-ink-soft',
+  gray: 'border-linehi bg-overlay/5 text-ink-soft',
   green: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300',
   red: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   amber: 'border-amber-500/25 bg-amber-500/10 text-amber-300',
@@ -64,7 +65,7 @@ const BADGE_TONES: Record<BadgeTone, string> = {
 
 export function Badge({ tone = 'gray', children, className, dot }: { tone?: BadgeTone; children: React.ReactNode; className?: string; dot?: boolean }): JSX.Element {
   const dotColors: Record<BadgeTone, string> = {
-    gray: 'bg-zinc-400',
+    gray: 'bg-ink-muted',
     green: 'bg-emerald-400',
     red: 'bg-rose-400',
     amber: 'bg-amber-400',
@@ -105,7 +106,16 @@ export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement
 export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>): JSX.Element {
   const { className, children, ...rest } = props
   return (
-    <select {...rest} className={cn('input-base appearance-none bg-[length:16px] pr-9', className)} style={{ backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")", backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' }}>
+    <select
+      {...rest}
+      className={cn('input-base appearance-none bg-[length:16px] pr-9', className)}
+      style={{
+        backgroundImage:
+          "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7280' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
+        backgroundRepeat: 'no-repeat',
+        backgroundPosition: 'right 10px center'
+      }}
+    >
       {children}
     </select>
   )
@@ -160,7 +170,7 @@ export function Toggle({
         {description ? <span className="mt-0.5 block text-xs leading-relaxed text-ink-muted">{description}</span> : null}
       </span>
       <span className={cn('relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition', checked ? 'border-ink/70 bg-ink' : 'border-linehi bg-panel')}>
-        <span className={cn('absolute top-[2px] h-[18px] w-[18px] rounded-full transition-all', checked ? 'left-[22px] bg-on-accent' : 'left-[3px] bg-zinc-400')} />
+        <span className={cn('absolute top-[2px] h-[18px] w-[18px] rounded-full transition-all', checked ? 'left-[22px] bg-on-accent' : 'left-[3px] bg-ink-muted')} />
       </span>
     </button>
   )
@@ -171,14 +181,14 @@ export function Toggle({
 export function ProgressBar({ value, tone = 'primary', className, height = 6 }: { value: number; tone?: 'primary' | 'green' | 'amber' | 'rose' | 'muted'; className?: string; height?: number }): JSX.Element {
   const pct = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0))
   const tones: Record<string, string> = {
-    primary: 'bg-zinc-200',
+    primary: 'bg-ink',
     green: 'bg-emerald-400',
     amber: 'bg-amber-400',
     rose: 'bg-rose-400',
-    muted: 'bg-zinc-500'
+    muted: 'bg-ink-faint'
   }
   return (
-    <div className={cn('w-full overflow-hidden rounded-full bg-white/[0.07]', className)} style={{ height }}>
+    <div className={cn('w-full overflow-hidden rounded-full bg-overlay/10', className)} style={{ height }}>
       <div className={cn('h-full rounded-full transition-all duration-500', tones[tone])} style={{ width: `${pct}%` }} />
     </div>
   )
@@ -222,6 +232,7 @@ export function Modal({
   footer?: React.ReactNode
   size?: keyof typeof MODAL_SIZES
 }): JSX.Element | null {
+  const { t } = useI18n()
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
@@ -242,7 +253,7 @@ export function Modal({
             <h2 className="text-base font-semibold text-ink">{title}</h2>
             {subtitle ? <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">{subtitle}</p> : null}
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-ink-muted transition hover:bg-white/5 hover:text-ink" aria-label="Fermer">
+          <button onClick={onClose} className="rounded-lg p-1.5 text-ink-muted transition hover:bg-overlay/5 hover:text-ink" aria-label={t('Fermer')}>
             <X size={18} />
           </button>
         </div>
@@ -258,7 +269,7 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = 'Confirmer',
+  confirmLabel,
   danger,
   loading,
   onConfirm,
@@ -273,6 +284,7 @@ export function ConfirmDialog({
   onConfirm: () => void
   onClose: () => void
 }): JSX.Element {
+  const { t } = useI18n()
   return (
     <Modal
       open={open}
@@ -289,10 +301,10 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={loading}>
-            Annuler
+            {t('Annuler')}
           </Button>
           <Button variant={danger ? 'danger' : 'primary'} loading={loading} onClick={onConfirm}>
-            {confirmLabel}
+            {confirmLabel ?? t('Confirmer')}
           </Button>
         </>
       }

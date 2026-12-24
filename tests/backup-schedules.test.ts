@@ -73,6 +73,9 @@ beforeAll(async () => {
     theme: 'dark',
     notifications: true,
     simulationMode: false,
+    monitoringEnabled: true,
+    monitoringIntervalMin: 5,
+    certExpiryDays: 14,
     maxConcurrentSsh: 2,
     backupsDir,
     logsDir,
@@ -98,6 +101,7 @@ beforeEach(() => {
   vi.mocked(runVpsScript).mockResolvedValue({ code: 0, stdout: OK_STDOUT, stderr: '' })
   run('DELETE FROM backups')
   run('DELETE FROM backup_schedules')
+  run('DELETE FROM notifications')
   run('DELETE FROM vps WHERE id <> ?', [vpsId])
 })
 
@@ -259,6 +263,8 @@ describe('Planification des sauvegardes — exécution', () => {
     // Nothing is due anymore right after the run.
     expect(await schedules.runDueBackupSchedules()).toBe(0)
     expect(backups.listBackups()).toHaveLength(1)
+    // A successful backup does not create a failure notification.
+    expect(all('SELECT * FROM notifications')).toEqual([])
   })
 
   it('enregistre un échec sans bloquer les autres planifications ni créer de sauvegarde', async () => {
@@ -285,6 +291,19 @@ describe('Planification des sauvegardes — exécution', () => {
     expect(backups.listBackups()).toHaveLength(1)
     expect(backups.listBackups()[0].label).toBe('Sauvegarde B')
     expect(all("SELECT * FROM activities WHERE level = 'error' AND message LIKE '%Sauvegarde A%'").length).toBeGreaterThan(0)
+
+    // The failed schedule creates one immediate notification, with a stable dedup key.
+    const alerts = all<{ kind: string; level: string; title: string; message: string; target_key: string; dedup_key: string }>(
+      'SELECT * FROM notifications'
+    )
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].kind).toBe('backup')
+    expect(alerts[0].level).toBe('error')
+    expect(alerts[0].title).toBe('Sauvegarde en échec')
+    expect(alerts[0].target_key).toBe(`backup:${first.id}`)
+    expect(alerts[0].dedup_key).toBe(`backup-schedule:${first.id}:${failed.lastRunAt}`)
+    expect(alerts[0].message).toContain('Sauvegarde A')
+    expect(alerts[0].message).toContain('Disque plein')
   })
 
   it('exécute une planification à la demande et signale l’échec', async () => {
@@ -301,6 +320,13 @@ describe('Planification des sauvegardes — exécution', () => {
     expect(failed.lastError).toMatch(/SSH coupé/)
     expect(failed.lastBackupId).toBe('')
     expect(backups.listBackups()).toHaveLength(1)
+    const alerts = all<{ target_key: string; dedup_key: string; title: string }>(
+      'SELECT target_key, dedup_key, title FROM notifications WHERE target_key = ?',
+      [`backup:${created.id}`]
+    )
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].title).toBe('Sauvegarde en échec')
+    expect(alerts[0].dedup_key).toBe(`backup-schedule:${created.id}:${failed.lastRunAt}`)
     await expect(schedules.runBackupScheduleNow('inconnue')).rejects.toThrow(/introuvable/)
   })
 
@@ -317,6 +343,13 @@ describe('Planification des sauvegardes — exécution', () => {
     expect(new Date(row.nextRunAt).getTime()).toBeGreaterThan(Date.now())
     expect(await schedules.runDueBackupSchedules()).toBe(0)
     expect(backups.listBackups()).toEqual([])
+    const alerts = all<{ target_key: string; dedup_key: string; message: string }>(
+      'SELECT target_key, dedup_key, message FROM notifications WHERE target_key = ?',
+      [`backup:${created.id}`]
+    )
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].dedup_key).toBe(`backup-schedule:${created.id}:${row.lastRunAt}`)
+    expect(alerts[0].message).toContain('désactivée')
   })
 
   it('le planificateur local exécute les échéances au démarrage puis s’arrête', async () => {

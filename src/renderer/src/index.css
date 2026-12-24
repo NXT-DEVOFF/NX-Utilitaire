@@ -3,6 +3,139 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    /* Dark theme (default). Channels are space separated RGB values. */
+    --nx-base: 0 0 0;
+    --nx-panel: 6 6 7;
+    --nx-card: 11 11 13;
+    --nx-cardhi: 18 18 20;
+    --nx-overlay: 255 255 255;
+    --nx-accent: 212 212 218;
+    --nx-accent-soft: 250 250 250;
+    --nx-accent-dim: 212 212 218;
+    --nx-accent2: 161 161 170;
+    --nx-accent2-dim: 161 161 170;
+    --nx-ink: 250 250 250;
+    --nx-ink-soft: 212 212 216;
+    --nx-ink-muted: 152 152 159;
+    --nx-ink-faint: 122 122 130;
+    --nx-on-accent: 0 0 0;
+    --nx-log: 3 3 4;
+    --nx-toast-success: 10 16 13;
+    --nx-toast-error: 18 12 13;
+    --nx-toast-warn: 17 15 10;
+    --nx-toast-info: 12 12 14;
+    --nx-line-rgb: 255 255 255;
+    --nx-line-a: 0.08;
+    --nx-linehi-rgb: 255 255 255;
+    --nx-linehi-a: 0.16;
+
+    --nx-rose-50: 255 241 242;
+    --nx-rose-100: 255 228 230;
+    --nx-rose-200: 254 205 211;
+    --nx-rose-300: 253 164 175;
+    --nx-rose-400: 251 113 133;
+    --nx-rose-500: 244 63 94;
+    --nx-rose-600: 225 29 72;
+    --nx-emerald-50: 236 253 245;
+    --nx-emerald-100: 209 250 229;
+    --nx-emerald-200: 167 243 208;
+    --nx-emerald-300: 110 231 183;
+    --nx-emerald-400: 52 211 153;
+    --nx-emerald-500: 16 185 129;
+    --nx-emerald-600: 5 150 105;
+    --nx-amber-50: 255 251 235;
+    --nx-amber-100: 254 243 199;
+    --nx-amber-200: 253 230 138;
+    --nx-amber-300: 252 211 77;
+    --nx-amber-400: 251 191 36;
+    --nx-amber-500: 245 158 11;
+    --nx-amber-600: 217 119 6;
+
+    --nx-selection: rgba(255, 255, 255, 0.16);
+    --nx-scroll: rgba(255, 255, 255, 0.16);
+    --nx-scroll-hover: rgba(255, 255, 255, 0.28);
+    --nx-focus: rgba(255, 255, 255, 0.45);
+
+    --nx-chart-cpu: #fafafa;
+    --nx-chart-ram: #a1a1aa;
+    --nx-chart-disk: #34d399;
+    --nx-chart-grid: rgba(255, 255, 255, 0.06);
+    --nx-chart-axis: rgba(255, 255, 255, 0.16);
+    --nx-chart-muted: #98989f;
+    --nx-chart-tooltip-bg: #0b0b0d;
+    --nx-chart-tooltip-border: rgba(255, 255, 255, 0.14);
+    --nx-chart-tooltip-text: #fafafa;
+    --nx-chart-dot-stroke: #0b0b0d;
+  }
+
+  html[data-theme='light'] {
+    color-scheme: light;
+    --nx-base: 244 245 247;
+    --nx-panel: 236 238 242;
+    --nx-card: 255 255 255;
+    --nx-cardhi: 246 247 249;
+    --nx-overlay: 17 24 39;
+    --nx-accent: 24 24 27;
+    --nx-accent-soft: 24 24 27;
+    --nx-accent-dim: 24 24 27;
+    --nx-accent2: 63 63 70;
+    --nx-accent2-dim: 63 63 70;
+    --nx-ink: 17 24 39;
+    --nx-ink-soft: 31 41 55;
+    --nx-ink-muted: 75 85 99;
+    --nx-ink-faint: 88 94 104;
+    --nx-on-accent: 255 255 255;
+    --nx-log: 10 10 12;
+    --nx-toast-success: 236 253 245;
+    --nx-toast-error: 254 242 242;
+    --nx-toast-warn: 255 251 235;
+    --nx-toast-info: 255 255 255;
+    --nx-line-rgb: 17 24 39;
+    --nx-line-a: 0.14;
+    --nx-linehi-rgb: 17 24 39;
+    --nx-linehi-a: 0.24;
+
+    /* Semantic palette is inverted in light mode so tinted text stays readable on light backgrounds. */
+    --nx-rose-50: 127 29 29;
+    --nx-rose-100: 136 19 55;
+    --nx-rose-200: 159 18 57;
+    --nx-rose-300: 190 18 60;
+    --nx-rose-400: 185 28 28;
+    --nx-rose-500: 185 28 28;
+    --nx-rose-600: 153 27 27;
+    --nx-emerald-50: 6 78 59;
+    --nx-emerald-100: 6 95 70;
+    --nx-emerald-200: 6 95 70;
+    --nx-emerald-300: 22 101 52;
+    --nx-emerald-400: 20 83 45;
+    --nx-emerald-500: 22 163 74;
+    --nx-emerald-600: 21 128 61;
+    --nx-amber-50: 120 53 15;
+    --nx-amber-100: 146 64 14;
+    --nx-amber-200: 120 53 15;
+    --nx-amber-300: 146 64 14;
+    --nx-amber-400: 146 64 14;
+    --nx-amber-500: 217 119 6;
+    --nx-amber-600: 146 64 14;
+
+    --nx-selection: rgba(24, 24, 27, 0.16);
+    --nx-scroll: rgba(17, 24, 39, 0.24);
+    --nx-scroll-hover: rgba(17, 24, 39, 0.42);
+    --nx-focus: rgba(24, 24, 27, 0.55);
+
+    --nx-chart-cpu: #18181b;
+    --nx-chart-ram: #52525b;
+    --nx-chart-disk: #047857;
+    --nx-chart-grid: rgba(17, 24, 39, 0.1);
+    --nx-chart-axis: rgba(17, 24, 39, 0.28);
+    --nx-chart-muted: #4b5563;
+    --nx-chart-tooltip-bg: #ffffff;
+    --nx-chart-tooltip-border: rgba(17, 24, 39, 0.2);
+    --nx-chart-tooltip-text: #111827;
+    --nx-chart-dot-stroke: #ffffff;
+  }
+
   html {
     color-scheme: dark;
   }
@@ -16,22 +149,22 @@
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
   ::selection {
-    background: rgba(255, 255, 255, 0.16);
+    background: var(--nx-selection);
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    scrollbar-color: var(--nx-scroll) transparent;
   }
   *::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   *::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--nx-scroll);
     border-radius: 999px;
   }
   *::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.26);
+    background: var(--nx-scroll-hover);
   }
   *::-webkit-scrollbar-track {
     background: transparent;
@@ -44,7 +177,7 @@
     outline: none;
   }
   :focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.4);
+    outline: 2px solid var(--nx-focus);
     outline-offset: 2px;
   }
 }

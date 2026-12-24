@@ -125,6 +125,7 @@ function migrate(): void {
       includes_json TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL,
       note TEXT NOT NULL DEFAULT '',
+      failed_at TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS backup_schedules (
@@ -151,7 +152,47 @@ function migrate(): void {
       action TEXT NOT NULL,
       detail TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS monitoring_state (
+      target_key TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      vps_id TEXT,
+      vps_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      code TEXT NOT NULL DEFAULT '',
+      level TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      days_left INTEGER,
+      since TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS monitoring_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      ts TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      level TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      target_key TEXT NOT NULL DEFAULT '',
+      vps_id TEXT,
+      vps_name TEXT NOT NULL DEFAULT '',
+      dedup_key TEXT NOT NULL DEFAULT '',
+      read_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedup ON notifications(dedup_key) WHERE dedup_key <> '';
+    CREATE INDEX IF NOT EXISTS idx_notifications_ts ON notifications(ts);
   `)
+  // Existing databases created before the failed_at column are upgraded in place.
+  try {
+    d.run("ALTER TABLE backups ADD COLUMN failed_at TEXT NOT NULL DEFAULT ''")
+  } catch {
+    // Column already exists.
+  }
 }
 
 export function run(sql: string, params: (string | number | null)[] = []): void {

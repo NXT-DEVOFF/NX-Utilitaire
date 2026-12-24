@@ -37,6 +37,7 @@ Les méthodes non prises en charge sont absentes : l’interface affiche alors u
 | `apache` | Apache | Paquet `apache2` Ubuntu / Debian | Hôte virtuel dédié `nx-apache` (racine `/srv/nx-apache`, site `000-default` désactivé), port 80 ou personnalisé (`ports.conf`). |
 | `portainer` | Portainer CE | Docker Compose (`portainer/portainer-ce`) | Port 9443 HTTPS. |
 | `watchtower` | Watchtower | Docker Compose (`nickfedor/watchtower:latest`) | Fork maintenu (containrrr archivé en décembre 2025), mode opt-in `WATCHTOWER_LABEL_ENABLE=true`, `WATCHTOWER_CLEANUP=true`, planification cron validée. |
+| `dockge` | Dockge | Docker Compose (`louislam/dockge:1`) | Port 5001, socket Docker, données `/opt/dockge/data`, piles dans `/opt/stacks` (conservées à la désinstallation). |
 | `uptime-kuma` | Uptime Kuma | Docker Compose (`louislam/uptime-kuma`) | Port 3001. |
 | `grafana` | Grafana | Docker Compose (`grafana/grafana-oss`) | Compte admin, port 3000. |
 | `prometheus` | Prometheus | Docker Compose (`prom/prometheus`) | Port 9090, configuration de base. |
@@ -49,6 +50,8 @@ Les méthodes non prises en charge sont absentes : l’interface affiche alors u
 | `silo` | Silo (stockage S3) | Docker Compose (`docker.io/pgsty/silo`, release épinglée) | Fork maintenu de MinIO : API S3 9000, console 9001, `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`, santé `/minio/health/live`. |
 | `gitea` | Gitea | Docker Compose (`docker.gitea.com/gitea:latest`) | `/data` attribué à 1000:1000, ports web 3000 et SSH Git 2222, `/api/healthz`. |
 | `gitlab` | GitLab | Docker Compose (`gitlab/gitlab-ce:latest`) | `GITLAB_ROOT_PASSWORD`, `external_url` et port SSH dans `GITLAB_OMNIBUS_CONFIG`, ports 8929/2424 (mappage HTTP port:port, NGINX interne écoute sur le port de `external_url`), attente de la page de connexion `/users/sign_in` (premier démarrage jusqu’à 15 minutes sur 2 cœurs, image d’environ 5 Go). |
+| `jellyfin` | Jellyfin | Docker Compose (`jellyfin/jellyfin:latest`) | Port 8096, configuration, cache et médias dans `/opt/jellyfin`, santé `/health`. |
+| `n8n` | n8n | Docker Compose (`docker.n8n.io/n8nio/n8n:latest`) | Port 5678, données `/opt/n8n/n8n_data`, `N8N_HOST`, `N8N_PROTOCOL`, `N8N_SECURE_COOKIE` et `WEBHOOK_URL` adaptés à l’accès, santé `/healthz`. |
 
 ## Sécurité des scripts
 

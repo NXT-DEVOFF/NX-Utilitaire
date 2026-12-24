@@ -15,6 +15,7 @@ import {
   Globe,
   HardDrive,
   Layers,
+  Play,
   RefreshCw,
   Route,
   Shield,
@@ -43,16 +44,17 @@ const ICONS: Record<string, LucideIcon> = {
   shield: Shield,
   'hard-drive': HardDrive,
   'git-branch': GitBranch,
+  play: Play,
   boxes: Boxes
 }
 
-// Monochrome tiles keep the black theme sober.
+// Monochrome tiles follow the active theme through semantic tokens.
 export function SoftwareIcon({ icon, size = 'md' }: { icon: string; size?: 'sm' | 'md' | 'lg' }): JSX.Element {
   const Icon = ICONS[icon] ?? Boxes
   const dims = size === 'sm' ? 'h-8 w-8 rounded-lg' : size === 'lg' ? 'h-14 w-14 rounded-lg' : 'h-11 w-11 rounded-lg'
   const iconSize = size === 'sm' ? 15 : size === 'lg' ? 26 : 20
   return (
-    <div className={`flex shrink-0 items-center justify-center border border-line bg-white/[0.04] text-ink-soft ${dims}`}>
+    <div className={`flex shrink-0 items-center justify-center border border-line bg-overlay/[0.04] text-ink-soft ${dims}`}>
       <Icon size={iconSize} />
     </div>
   )

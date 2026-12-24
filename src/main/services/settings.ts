@@ -23,6 +23,8 @@ export function getSettings(): Settings {
     }
   }
   const merged: Settings = { ...defaults, ...stored }
+  if (merged.language !== 'fr' && merged.language !== 'en') merged.language = 'fr'
+  if (merged.theme !== 'dark' && merged.theme !== 'light') merged.theme = 'dark'
   // directories must exist
   try {
     fs.mkdirSync(merged.backupsDir, { recursive: true })
@@ -41,16 +43,27 @@ export function updateSettings(patch: Partial<Settings>): Settings {
   const current = getSettings()
   const next: Settings = { ...current }
   if (patch.language !== undefined) {
-    if (patch.language !== 'fr') throw new Error('Seule la langue française est disponible pour le moment.')
-    next.language = 'fr'
+    if (patch.language !== 'fr' && patch.language !== 'en') throw new Error('Langue d’interface invalide. Langues disponibles : français, anglais.')
+    next.language = patch.language
   }
   if (patch.theme !== undefined) {
-    if (patch.theme !== 'dark') throw new Error('Le thème clair est à venir.')
-    next.theme = 'dark'
+    if (patch.theme !== 'dark' && patch.theme !== 'light') throw new Error('Thème invalide. Thèmes disponibles : sombre, clair.')
+    next.theme = patch.theme
   }
   if (patch.notifications !== undefined) next.notifications = Boolean(patch.notifications)
   if (patch.simulationMode !== undefined) next.simulationMode = Boolean(patch.simulationMode)
   if (patch.defaultSsl !== undefined) next.defaultSsl = Boolean(patch.defaultSsl)
+  if (patch.monitoringEnabled !== undefined) next.monitoringEnabled = Boolean(patch.monitoringEnabled)
+  if (patch.monitoringIntervalMin !== undefined) {
+    const n = Number(patch.monitoringIntervalMin)
+    if (!Number.isInteger(n) || n < 1 || n > 1440) throw new Error('L’intervalle de surveillance doit être entre 1 et 1440 minutes.')
+    next.monitoringIntervalMin = n
+  }
+  if (patch.certExpiryDays !== undefined) {
+    const n = Number(patch.certExpiryDays)
+    if (!Number.isInteger(n) || n < 1 || n > 90) throw new Error('Le seuil d’alerte des certificats doit être entre 1 et 90 jours.')
+    next.certExpiryDays = n
+  }
   if (patch.maxConcurrentSsh !== undefined) {
     const n = Number(patch.maxConcurrentSsh)
     if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error('Le nombre de connexions SSH simultanées doit être entre 1 et 10.')

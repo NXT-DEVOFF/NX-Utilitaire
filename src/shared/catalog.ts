@@ -247,6 +247,19 @@ export const CATALOG: Software[] = [
     icon: 'refresh',
     tag: 'Docker'
   },
+  {
+    id: 'dockge',
+    name: 'Dockge',
+    category: 'docker',
+    description: 'Gestionnaire de piles Docker Compose avec interface web. Déploiement Docker Compose officiel louislam/dockge:1 (port 5001), piles stockées dans /opt/stacks. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx. Le socket Docker de l’hôte est monté dans le conteneur : le compte administrateur de Dockge dispose de droits équivalents à root sur le VPS.',
+    compatibility: 'Ubuntu, Debian (et dérivés), AlmaLinux, Rocky, RHEL, CentOS, Oracle Linux, Fedora — x86_64 ou arm64',
+    prerequisites: ['256 Mo de RAM libre', '2 Go d’espace disque libre', 'Port 5001 libre (ou port personnalisé)', 'Docker sera installé si absent', 'Le socket Docker est monté dans le conteneur (droits équivalents à root sur le VPS)'],
+    docsUrl: 'https://github.com/louislam/dockge',
+    status: 'available',
+    installerId: 'dockge',
+    icon: 'boxes',
+    tag: 'Docker'
+  },
 
   // ---------- E. MONITORING ----------
   {
@@ -406,6 +419,32 @@ export const CATALOG: Software[] = [
     installerId: 'gitlab',
     icon: 'git-branch',
     tag: 'Développement'
+  },
+  {
+    id: 'jellyfin',
+    name: 'Jellyfin',
+    category: 'services',
+    description: 'Serveur multimédia open source. Déploiement Docker Compose officiel jellyfin/jellyfin:latest (port 8096) avec configuration, cache et médiathèque persistants dans /opt/jellyfin. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
+    compatibility: 'Ubuntu, Debian (et dérivés), AlmaLinux, Rocky, RHEL, CentOS, Oracle Linux, Fedora — x86_64 ou arm64',
+    prerequisites: ['512 Mo de RAM (1 Go recommandé)', '2 Go d’espace disque libre (davantage pour les médias)', 'Port 8096 libre (ou port personnalisé)', 'Docker sera installé si absent'],
+    docsUrl: 'https://jellyfin.org/docs/',
+    status: 'available',
+    installerId: 'jellyfin',
+    icon: 'play',
+    tag: 'Média'
+  },
+  {
+    id: 'n8n',
+    name: 'n8n',
+    category: 'services',
+    description: 'Automatisation de workflows et d’intégrations. Déploiement Docker Compose officiel docker.n8n.io/n8nio/n8n:latest (port 5678), données persistantes dans /opt/n8n/n8n_data. Accès au choix par adresse IP du VPS ou par sous-domaine derrière Nginx.',
+    compatibility: 'Ubuntu, Debian (et dérivés), AlmaLinux, Rocky, RHEL, CentOS, Oracle Linux, Fedora — x86_64 ou arm64',
+    prerequisites: ['512 Mo de RAM (1 Go recommandé)', '2 Go d’espace disque libre', 'Port 5678 libre (ou port personnalisé)', 'Docker sera installé si absent'],
+    docsUrl: 'https://docs.n8n.io/hosting/installation/docker/',
+    status: 'available',
+    installerId: 'n8n',
+    icon: 'zap',
+    tag: 'Automatisation'
   }
 ]
 
