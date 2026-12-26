@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import { Bell, Cpu, FolderOpen, Globe, HardDrive, Info, KeyRound, Languages, Palette, RefreshCw, Save, ShieldCheck, Sparkles, TerminalSquare, Trash2 } from 'lucide-react'
-import { Badge, Button, Card, Field, Input, PageHeader, Select, Spinner, Toggle } from '../components/ui'
+import { Bell, CheckCircle2, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Info, KeyRound, Languages, Palette, RefreshCw, RotateCcw, Save, ShieldCheck, Sparkles, TerminalSquare, Trash2, TriangleAlert } from 'lucide-react'
+import { Badge, Button, Card, Field, Input, PageHeader, ProgressBar, Select, Spinner, Toggle } from '../components/ui'
 import { Logo } from '../components/Logo'
 import { useToast } from '../lib/toast'
 import { useI18n } from '../lib/i18n'
-import { errText, formatDate } from '../lib/utils'
+import { errText, formatBytes, formatDate } from '../lib/utils'
 import type { PageProps } from '../lib/nav'
-import type { CloudflareStatus, Settings } from '@shared/types'
+import type { AppUpdateStatus, CloudflareStatus, Settings } from '@shared/types'
 
 export function SettingsPage({ settings, appInfo, onSettingsChange, navigate }: PageProps): JSX.Element {
   const toast = useToast()
@@ -18,6 +18,9 @@ export function SettingsPage({ settings, appInfo, onSettingsChange, navigate }: 
   const [cfStatus, setCfStatus] = useState<CloudflareStatus | null>(null)
   const [cfToken, setCfToken] = useState('')
   const [cfBusy, setCfBusy] = useState('')
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null)
+  const [updateCheckBusy, setUpdateCheckBusy] = useState(false)
+  const [updateInstallBusy, setUpdateInstallBusy] = useState(false)
 
   useEffect(() => {
     if (settings) {
@@ -28,6 +31,23 @@ export function SettingsPage({ settings, appInfo, onSettingsChange, navigate }: 
 
   useEffect(() => {
     window.nx.cloudflare.status().then(setCfStatus).catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    window.nx.updates
+      .status()
+      .then((next) => {
+        if (active) setUpdateStatus(next)
+      })
+      .catch(() => undefined)
+    const off = window.nx.events.on((event) => {
+      if (active && event.type === 'app-update') setUpdateStatus(event.update)
+    })
+    return () => {
+      active = false
+      off()
+    }
   }, [])
 
   if (!settings) {
@@ -109,6 +129,124 @@ export function SettingsPage({ settings, appInfo, onSettingsChange, navigate }: 
     } finally {
       setCfBusy('')
     }
+  }
+
+  const checkUpdates = async (): Promise<void> => {
+    setUpdateCheckBusy(true)
+    try {
+      const next = await window.nx.updates.check()
+      setUpdateStatus(next)
+      if (next.state === 'up-to-date') {
+        toast.success(t('Application à jour'), t('Vous utilisez la dernière version publiée ({version}).', { version: next.currentVersion }))
+      } else if (next.state === 'downloading') {
+        toast.info(t('Mise à jour disponible'), t('Téléchargement de la version {version}…', { version: next.latestVersion || '—' }))
+      } else if (next.state === 'downloaded') {
+        toast.success(t('Mise à jour prête'), t('La version {version} est prête à être installée.', { version: next.latestVersion || '—' }))
+      } else if (next.state === 'error') {
+        toast.error(t('Vérification impossible'), t(next.error || 'La mise à jour a échoué. Réessayez plus tard.'))
+      }
+    } catch (err) {
+      toast.error(t('Vérification impossible'), t(errText(err)))
+    } finally {
+      setUpdateCheckBusy(false)
+    }
+  }
+
+  const installUpdate = async (): Promise<void> => {
+    setUpdateInstallBusy(true)
+    try {
+      await window.nx.updates.install()
+    } catch (err) {
+      toast.error(t('Installation impossible'), t(errText(err)))
+    } finally {
+      setUpdateInstallBusy(false)
+    }
+  }
+
+  const openReleases = (): void => {
+    void window.nx.updates.openReleasePage().catch((err) => toast.error(t('Ouverture impossible'), t(errText(err))))
+  }
+
+  const renderUpdatePanel = (): JSX.Element | null => {
+    const u = updateStatus
+    if (!u) return null
+    const percent = Math.max(0, Math.min(100, Math.round(u.percent)))
+    let title = ''
+    let description = ''
+    let icon: JSX.Element = <Info size={15} className="mt-0.5 shrink-0 text-ink-muted" />
+    let badge: JSX.Element | null = null
+    if (u.state === 'checking') {
+      title = t('Recherche d’une mise à jour…')
+      description = t('Connexion aux releases GitHub officielles.')
+      icon = <RefreshCw size={15} className="mt-0.5 shrink-0 animate-spin text-accent-soft" />
+      badge = <Badge tone="violet" dot>{t('Vérification')}</Badge>
+    } else if (u.state === 'downloading') {
+      title = t('Téléchargement de la version {version}…', { version: u.latestVersion || '—' })
+      description = t('Téléchargement automatique depuis GitHub. La mise à jour s’installera à la fermeture de l’application.')
+      icon = <Download size={15} className="mt-0.5 shrink-0 text-accent-soft" />
+      badge = <Badge tone="violet">{t('{percent} %', { percent })}</Badge>
+    } else if (u.state === 'downloaded') {
+      title = t('Version {version} prête à être installée', { version: u.latestVersion || '—' })
+      description = u.installOnQuit
+        ? t('Elle s’installera automatiquement à la fermeture de l’application. Vous pouvez aussi redémarrer maintenant.')
+        : t('Redémarrez l’application pour terminer l’installation.')
+      icon = <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-400" />
+      badge = <Badge tone="green" dot>{t('Prête')}</Badge>
+    } else if (u.state === 'up-to-date') {
+      title = t('Application à jour')
+      description = t('Vous utilisez la dernière version publiée ({version}).', { version: u.currentVersion })
+      icon = <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-400" />
+      badge = <Badge tone="green" dot>{t('À jour')}</Badge>
+    } else if (u.state === 'error') {
+      title = t('Mise à jour impossible')
+      description = t(u.error || 'La mise à jour a échoué. Réessayez plus tard.')
+      icon = <TriangleAlert size={15} className="mt-0.5 shrink-0 text-rose-400" />
+      badge = <Badge tone="red" dot>{t('Erreur')}</Badge>
+    } else if (u.state === 'unsupported') {
+      title = t('Mises à jour automatiques')
+      description = u.mode === 'development'
+        ? t('Disponible uniquement dans l’application Windows installée ou portable, pas en mode développement.')
+        : t('Les mises à jour automatiques sont disponibles uniquement sur Windows.')
+    } else {
+      title = t('Mises à jour automatiques')
+      description = t('La vérification démarre automatiquement au lancement, puis toutes les 6 heures. Les mises à jour sont téléchargées et installées depuis les releases GitHub officielles.')
+    }
+    const progressDetail =
+      u.state === 'downloading' && u.total > 0
+        ? u.bytesPerSecond > 0
+          ? t('{done} sur {total} · {speed}/s', { done: formatBytes(u.transferred), total: formatBytes(u.total), speed: formatBytes(u.bytesPerSecond) })
+          : t('{done} sur {total}', { done: formatBytes(u.transferred), total: formatBytes(u.total) })
+        : ''
+    return (
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-panel/40 p-3.5" data-update-status={u.state}>
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          {icon}
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-ink-soft">{title}</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">{description}</p>
+            {u.state === 'downloading' ? (
+              <div className="mt-2.5 space-y-1.5">
+                <ProgressBar value={percent} tone="primary" />
+                {progressDetail ? <p className="text-[11px] text-ink-muted">{progressDetail}</p> : null}
+              </div>
+            ) : null}
+            {u.lastCheckedAt && u.state !== 'checking' && u.state !== 'downloading' ? (
+              <p className="mt-1 text-[11px] text-ink-faint">
+                {t('Dernière vérification : {date}', { date: formatDate(u.lastCheckedAt) })}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {badge}
+          {u.state === 'error' ? (
+            <Button size="xs" variant="secondary" icon={<ExternalLink size={12} />} onClick={openReleases}>
+              {t('Ouvrir les releases GitHub')}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -314,20 +452,28 @@ export function SettingsPage({ settings, appInfo, onSettingsChange, navigate }: 
               <div>
                 <h2 className="text-base font-bold text-ink">NX-UTILITAIRE</h2>
                 <p className="text-xs text-ink-muted">All your VPS deployments, one tool.</p>
-                <p className="mt-1 text-[11px] text-ink-faint">{t('Éditeur : NX · Version {version}', { version: appInfo?.version ?? '1.1.0' })}</p>
+                <p className="mt-1 text-[11px] text-ink-faint">{t('Éditeur : NX · Version {version}', { version: appInfo?.version ?? '1.2.0' })}</p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+              {updateStatus?.state === 'downloaded' && updateStatus.canInstall ? (
+                <Button icon={<RotateCcw size={14} />} loading={updateInstallBusy} onClick={() => void installUpdate()}>
+                  {t('Redémarrer et installer')}
+                </Button>
+              ) : null}
               <Button
                 variant="secondary"
                 icon={<RefreshCw size={14} />}
-                disabled
-                title={t('Aucun serveur de mise à jour n’est publié pour NX-UTILITAIRE.')}
+                loading={(updateCheckBusy || updateStatus?.state === 'checking' || updateStatus?.state === 'downloading') && Boolean(updateStatus?.canCheck)}
+                disabled={!updateStatus?.canCheck || updateCheckBusy || updateStatus?.state === 'checking' || updateStatus?.state === 'downloading' || updateStatus?.state === 'downloaded' || updateInstallBusy}
+                onClick={() => void checkUpdates()}
+                title={updateStatus && !updateStatus.canCheck ? t('La vérification automatique est disponible dans l’application Windows installée ou portable.') : undefined}
               >
-                {t('Vérifier les mises à jour — À venir')}
+                {t('Vérifier les mises à jour')}
               </Button>
             </div>
           </div>
+          {renderUpdatePanel()}
           <div className="mt-5 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
             {[
               { label: t('Version'), value: appInfo?.version ?? '—' },

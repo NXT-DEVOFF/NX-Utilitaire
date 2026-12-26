@@ -28,6 +28,10 @@ const pterodactyl: Record<string, string> = {
     'No allocation listed; check the ports in the panel or read the warnings below.',
   'Clé Application API': 'Application API key',
   'Clé Application API Pterodactyl requise.': 'Pterodactyl Application API key required.',
+  'Clé Application API pour Wings requise.': 'Application API key for Wings required.',
+  'Clé fournie': 'Key provided',
+  'La clé Application API du panel est requise (droits lecture et écriture sur Nodes).':
+    'The panel Application API key is required (read and write access on Nodes).',
   'Configuration Wings (config.yml)': 'Wings configuration (config.yml)',
   'Configuration copiée': 'Configuration copied',
   'Connexion au panel': 'Panel connection',
@@ -58,14 +62,14 @@ const pterodactyl: Record<string, string> = {
   'Identifiants du nœud': 'Node credentials',
   'Indiquez au moins un port d’allocation (exemple : 25565-25575).':
     'Enter at least one allocation port (example: 25565-25575).',
-  'Jeton Bearer de l’API Application du panel. Jamais enregistré.': 'Bearer token for the panel Application API. Never stored.',
+  'Jeton Bearer de l’API Application du panel. Jamais journalisé.': 'Bearer token for the panel Application API. Never logged.',
   'Jeton Wings': 'Wings token',
   'Laisser vide pour utiliser le premier emplacement existant. Un nom inconnu crée un nouvel emplacement.':
     'Leave empty to use the first existing location. An unknown name creates a new location.',
   'Laissez désactivé pour Wings en accès direct. Cochez si un proxy (Nginx, Cloudflare…) termine le SSL devant Wings.':
     'Leave off for direct Wings access. Enable if a proxy (Nginx, Cloudflare…) terminates SSL in front of Wings.',
-  'Le jeton et la configuration sont masqués par défaut : affichez le jeton avec l’œil pour copier la configuration complète. L’assistant Wings installe le démon et exécute « wings configure » avec l’ID et le jeton du nœud : la configuration est alors écrite dans /etc/pterodactyl/config.yml. Ce fichier généré sert de référence ou de secours.':
-    'The token and configuration are hidden by default: show the token with the eye icon to copy the full configuration. The Wings assistant installs the daemon and runs "wings configure" with the node ID and token: the configuration is then written to /etc/pterodactyl/config.yml. This generated file is kept as a reference or fallback.',
+  'Le jeton et la configuration sont masqués par défaut : affichez le jeton avec l’œil pour copier la configuration complète. L’assistant Wings installe le démon et exécute « wings configure » avec l’ID du nœud et la clé Application API saisie ci-dessus : la configuration est écrite dans /etc/pterodactyl/config.yml. Ce fichier généré sert de référence ou de secours.':
+    'The token and configuration are hidden by default: show the token with the eye icon to copy the full configuration. The Wings assistant installs the daemon and runs "wings configure" with the node ID and the Application API key entered above: the configuration is written to /etc/pterodactyl/config.yml. This generated file is kept as a reference or fallback.',
   'Les ports API Wings et SFTP doivent être différents.': 'Wings API and SFTP ports must be different.',
   'Lettres, chiffres, espaces, . _ - (100 caractères max, sans accents).':
     'Letters, digits, spaces, . _ - (100 characters max, no accents).',
@@ -94,8 +98,8 @@ const pterodactyl: Record<string, string> = {
   'Sélectionnez le texte puis copiez-le manuellement.': 'Select the text and copy it manually.',
   'Taille de téléversement (Mo)': 'Upload size (MB)',
   'Utiliser dans l’assistant Wings': 'Use in the Wings assistant',
-  'avec les droits lecture et écriture sur Locations, Nodes et Allocations (ou une clé administrateur). La clé reste en mémoire pour cette requête : elle n’est ni enregistrée ni journalisée.':
-    'with read and write permissions on Locations, Nodes and Allocations (or an administrator key). The key stays in memory for this request: it is neither saved nor logged.',
+  'avec les droits lecture et écriture sur Nodes, Locations et Allocations (ou une clé administrateur). La clé n’est jamais journalisée. Le bouton « Utiliser dans l’assistant Wings » la recopie dans le formulaire Wings (chiffrée avec les secrets de l’installation) pour que « wings configure » récupère la configuration du nœud.':
+    'with read and write access on Nodes, Locations and Allocations (or an administrator key). The key is never logged. The “Use in the Wings assistant” button copies it into the Wings form (encrypted with the installation secrets) so that "wings configure" retrieves the node configuration.',
   '{label} invalide (entier entre {min} et {max}).': 'Invalid {label} (integer between {min} and {max}).'
 }
 

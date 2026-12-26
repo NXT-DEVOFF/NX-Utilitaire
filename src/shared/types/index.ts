@@ -519,6 +519,26 @@ export interface AppInfo {
   encryptionAvailable: boolean
 }
 
+export type AppUpdateState = 'idle' | 'checking' | 'downloading' | 'downloaded' | 'up-to-date' | 'error' | 'unsupported'
+export type AppUpdateMode = 'installed' | 'portable' | 'development' | 'unsupported'
+
+export interface AppUpdateStatus {
+  state: AppUpdateState
+  mode: AppUpdateMode
+  currentVersion: string
+  latestVersion: string
+  percent: number
+  transferred: number
+  total: number
+  bytesPerSecond: number
+  error: string
+  lastCheckedAt: string
+  autoCheck: boolean
+  canCheck: boolean
+  canInstall: boolean
+  installOnQuit: boolean
+}
+
 export interface DashboardStats {
   totalVps: number
   onlineVps: number
@@ -551,6 +571,7 @@ export type NxEvent =
   | { type: 'activity' }
   | { type: 'vps'; vps: Vps }
   | { type: 'notification'; notification: MonitorNotification }
+  | { type: 'app-update'; update: AppUpdateStatus }
 
 // ---------- Preload API ----------
 
@@ -576,6 +597,12 @@ export interface NxApi {
   app: {
     getInfo(): Promise<AppInfo>
     overview(): Promise<AppOverview>
+  }
+  updates: {
+    status(): Promise<AppUpdateStatus>
+    check(): Promise<AppUpdateStatus>
+    install(): Promise<void>
+    openReleasePage(): Promise<void>
   }
   settings: {
     get(): Promise<Settings>

@@ -16,7 +16,7 @@ Vaultwarden, WireGuard, Cloudflare Tunnel, Silo (S3 storage), Gitea, GitLab, Jel
 
 - French and English interface, sober dark theme by default (neutral surfaces, light-gray accent) and light theme.
 - Publisher: **NX**.
-- Version: 1.1.0.
+- Version: 1.2.0.
 - License: proprietary project, all rights reserved.
 
 ## Executables (after build)
@@ -27,6 +27,11 @@ After building (`npm run dist`):
   Start menu shortcuts, uninstall, data kept across updates).
 - `release/NX-UTILITAIRE-Portable.exe` — portable version.
 
+Both builds check for updates on the official GitHub releases. The installed version
+updates itself through `electron-updater` (silent installer on exit or restart); the
+portable version downloads the new `NX-UTILITAIRE-Portable.exe`, verifies its SHA-256
+fingerprint and replaces itself on exit (its folder must be writable).
+
 ## Continuous integration
 
 The GitHub Actions workflow `.github/workflows/ci.yml` runs `npm run typecheck` and
@@ -35,7 +40,9 @@ The GitHub Actions workflow `.github/workflows/ci.yml` runs `npm run typecheck` 
 On a `v*` tag, it rebuilds `NX-UTILITAIRE-Setup.exe` and `NX-UTILITAIRE-Portable.exe`
 (unsigned builds), attaches them to the GitHub release for the tag with
 `scripts/release-github.mjs`, and updates the size and SHA-256 fingerprint table in its
-release notes. If the release does not exist yet, it is created as a draft and then
+release notes. The script also attaches `latest.yml` and
+`NX-UTILITAIRE-Setup.exe.blockmap` (checked against the Setup version and SHA-512)
+so that automatic updates can read the release. If the release does not exist yet, it is created as a draft and then
 published once the files are attached; an existing draft for the tag is published the
 same way. Re-running the workflow on a tag replaces the attached files and updates
 their fingerprints in the notes.
@@ -75,7 +82,8 @@ npm run brand        # regenerates assets/logo.png and assets/banner.png from th
 7. **Monitoring**: regular checks of services, sites, certificates and backups,
    with notifications when a service is down, a site is unavailable, a certificate is close
    to expiry or a backup fails.
-8. **Settings**: language, theme, notifications, simulation mode, SSH concurrency.
+8. **Settings**: language, theme, notifications, simulation mode, SSH concurrency and
+   application updates (check now, download progress, restart and install).
 
 ### Simulation mode
 
@@ -116,7 +124,7 @@ Details: [documentation/ARCHITECTURE.md](documentation/ARCHITECTURE.md).
 | phpMyAdmin | Available | Official archive `files.phpmyadmin.net` |
 | Adminer | Available | Official single PHP file `vrana/adminer`, Nginx + PHP-FPM, HTTP authentication, optional HTTPS |
 | Pterodactyl Panel | Available | Official GitHub release `pterodactyl/panel` |
-| Pterodactyl Wings | Available | Official binary and `wings configure` |
+| Pterodactyl Wings | Available | Official binary and `wings configure` with a panel Application API key |
 | FeatherPanel | Available | Official Docker Compose (main branch), port 4831; optional domain with Nginx (official template) and Let’s Encrypt HTTPS; first registered account = administrator |
 | Portainer CE | Available | Official Docker Compose |
 | Watchtower | Available | Image from the maintained fork `nickfedor/watchtower`; label-based opt-in mode, cleanup of old images |
@@ -149,7 +157,7 @@ the other services are still updated manually.
 These features are available in the application:
 
 - Cloudflare API integration (scoped token only, never account credentials) — configure the token in **Settings**, then create or update the VPS A record from **Domains** (the “Cloudflare DNS” button).
-- Pterodactyl / Wings node assistant — from the Pterodactyl Wings installation wizard (the “Create node in panel” button, with a single VPS selected): creates the location if needed, the node and the allocations through the panel Application API, generates the Wings configuration (ID, token, ports, allocations) and fills in the Wings wizard. The API key is never saved; the token and configuration are hidden by default and never logged. See the dedicated section below.
+- Pterodactyl / Wings node assistant — from the Pterodactyl Wings installation wizard (the “Create node in panel” button, with a single VPS selected): creates the location if needed, the node and the allocations through the panel Application API, generates the Wings configuration (ID, token, ports, allocations) and fills in the Wings wizard (panel address, node ID and Application API key for `wings configure`). The API key is never logged; when applied, it is stored encrypted with the installation secrets. The node token and configuration are hidden by default and never logged. See the dedicated section below.
 - Automatic generation of Nginx and SSL configurations — from each domain (the “Nginx + SSL” button): reverse proxy to a local port on the VPS and optional Let’s Encrypt certificate.
 - Certificate renewal from the application — from each domain (the “Renew certificate” button) with Certbot, then reloading Nginx.
 - Regular monitoring — **Monitoring** page: status of services, sites, certificates and backups, alerts when a service is down, a site is unavailable, a certificate is near expiry or expired, or a backup fails, with notifications in the bell, toasts and Windows notifications. See the dedicated section below.
@@ -223,6 +231,33 @@ VPS package manager.
 All operations are logged in the corresponding installation log and in the
 audit log.
 
+## Application updates
+
+The application updates itself from the official GitHub releases of
+`NXT-DEVOFF/NX-Utilitaire`. It checks automatically 10 seconds after launch, then every
+6 hours, and from the **Check for updates** button in **Settings**. A newer stable release
+is downloaded automatically. When the download is complete, a notification appears and
+**Restart and install** becomes available in **Settings**; otherwise the update installs
+automatically when the application closes.
+
+- **Installed version (Setup / NSIS)**: `electron-updater` reads `latest.yml` and the
+  Setup blockmap attached to the GitHub release, verifies the SHA-512 fingerprint during
+  the download and runs the silent installer. Only published stable releases are used;
+  drafts and pre-releases are ignored. User data, servers and settings are kept.
+- **Portable version**: the application reads the latest GitHub release, downloads
+  `NX-UTILITAIRE-Portable.exe` into its data folder and verifies its SHA-256 fingerprint
+  (GitHub asset digest, or the fingerprint table in the release notes). A helper waits
+  for the application to exit, replaces the portable executable with a backup rollback,
+  then restarts it when **Restart and install** was clicked. The folder that contains
+  `NX-UTILITAIRE-Portable.exe` must be writable; otherwise the application explains the
+  problem and offers the GitHub releases page.
+- The application is not signed with a code-signing certificate: integrity relies on
+  HTTPS, the SHA-512 value in `latest.yml` (installed version) and the SHA-256 value
+  published by GitHub (portable version).
+- Automatic updates are available in packaged Windows builds only, not in development
+  mode. Update logs are written to `updater.log` in the logs folder; downloads, installs
+  and failures are recorded in the local audit log (`app.update.*`).
+
 ## Pterodactyl / Wings node assistant
 
 In the Pterodactyl Wings installation wizard (Catalog, “Domain & settings” step),
@@ -234,17 +269,20 @@ panel Application API:
   SFTP ports);
 - it creates the allocations (IPv4 address and ports, for example `25565-25575`);
 - it retrieves the Wings configuration (node ID, UUID, token, ports, allocations), displays it and
-  generates the `config.yml` file; the ID, token and panel address are copied into
-  the Wings wizard.
+  generates the `config.yml` file; the panel address, node ID and Application API key are
+  copied into the Wings wizard.
 
 Requirements: an Application API key created in the panel (Admin → Application API) with read
-and write access to Locations, Nodes and Allocations. The key stays in memory during the
-request and is cleared when the wizard closes: it is neither saved nor logged. The
-node token is a secret, hidden by default in the interface (including in the configuration
-YAML; the reveal button shows it so you can copy the token or the full configuration)
-and never written to the logs or audit log. The wizard never deletes any node; it
-does not replace the Wings installation. It requires a single selected VPS: each Wings VPS must
-have its own node and its own token.
+and write access to Nodes, Locations and Allocations (or the token from the “Generate Token”
+button in the node Configuration tab). The key is
+never logged. When you click “Use in the Wings assistant”, it is copied into the Wings form
+and stored encrypted with the installation secrets so that `wings configure` can retrieve the
+node configuration (the panel requires an Application API key for this request, not the node
+token). The node token is a secret used by Wings at runtime, hidden by default in the
+interface (including in the configuration YAML; the reveal button shows it so you can copy the
+token or the full configuration) and never written to the logs or audit log. The wizard never
+deletes any node; it does not replace the Wings installation. It requires a single selected VPS:
+each Wings VPS must have its own node and its own key.
 
 ## Project structure
 
@@ -285,7 +323,10 @@ Pterodactyl / Wings node assistant (creating the location, node, allocations and
 Wings configuration, validation, API errors without leaking the key, YAML)
 and service management (status, actions, uninstalling a Docker stack and a native
 systemd service, update checking, automatic rollback of Pterodactyl updates
-when migration or restart fails) with simulated SSH.
+when migration or restart fails) with simulated SSH. Application updates are covered too:
+electron-updater event flow and error messages for the installed build, and GitHub release
+selection, SHA-256 verification, automatic install on exit, restart, checksum rejection
+and read-only folder handling for the portable build.
 
 The simple visual test (`npm run test:visual`, or `node scripts/visual-test.mjs` after
 `npm run build`) runs the built interface in Electron with a fake `window.nx` API. It
@@ -296,18 +337,19 @@ issues. Files: `scripts/visual-test.mjs`, `tests/visual/main.cjs` and
 `tests/visual/preload.cjs`. It never contacts a VPS and leaves user data untouched.
 
 Smoke tests for the packaged Windows executable (optional, temporary profile,
-no VPS contacted): `node scripts/smoke-ui.mjs` (dashboard + real list
-of available software) and `node scripts/smoke-wizard.mjs` (opening the
-installation wizard). They require `release/win-unpacked` (from
+no VPS contacted): `node scripts/smoke-ui.mjs` (dashboard, update channel
+status + real list of available software) and `node scripts/smoke-wizard.mjs`
+(opening the installation wizard). They require `release/win-unpacked` (from
 `npm run dist`).
 
 ## Verify on a real VPS
 
-The unit tests never connect to any server. Eight real integration tests are
+The unit tests never connect to any server. Ten real integration tests are
 provided: `tests/live-vps.test.ts`, `tests/live-vps-extra.test.ts`,
 `tests/live-vps-services.test.ts`, `tests/live-pterodactyl-domain.test.ts`,
 `tests/live-pterodactyl-update.test.ts`, `tests/live-pterodactyl-update-failures.test.ts`,
-`tests/live-vaultwarden-domain.test.ts` and `tests/live-cloudflare-dns.test.ts`. They are
+`tests/live-vaultwarden-domain.test.ts`, `tests/live-cloudflare-dns.test.ts`,
+`tests/live-vps-new-services.test.ts` and `tests/live-new-services-domain.test.ts`. They are
 skipped by default. They use the real application code (SSH, SFTP, deployment
 engine, installers, services, backups) and really install software
 on the target server. Use a Debian 12 test VPS with a root account
@@ -455,6 +497,45 @@ NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='passwo
 The Pterodactyl tests (installation and updates) use `<ip-with-dashes>.sslip.io` and the
 Vaultwarden test uses `vault.<ip-with-dashes>.sslip.io`; set different `NX_LIVE_DOMAIN` values if you
 re-run them often on the same target.
+
+The ninth test, `tests/live-vps-new-services.test.ts`, checks Dockge, Jellyfin and n8n in
+direct IP access mode on a disposable Debian 12 / 13, Ubuntu 22.04 / 24.04 / 26.04,
+AlmaLinux, Rocky Linux or Fedora target.
+For each service it installs the official Docker Compose stack, checks the container, image,
+port binding on `0.0.0.0`, persistent folders, health endpoint and web page, the final checks,
+Dockge’s Docker socket and `/opt/stacks` folder, and n8n variables (including `WEBHOOK_URL`
+with the exposed port). It then uninstalls each stack through Services and checks that the
+container, files and port are removed; Dockge keeps `/opt/stacks`. Docker is installed by the
+first deployment if it is missing:
+
+```bash
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
+  npx vitest run tests/live-vps-new-services.test.ts
+```
+
+The tenth test, `tests/live-new-services-domain.test.ts`, checks the same three services
+behind Nginx in domain access mode on the same supported targets, with HTTPS Let’s Encrypt
+enabled by default. Ports 80
+and 443 must be reachable from the Internet and the domains must resolve publicly to the
+target. Set `NX_LIVE_DOMAIN` to a base domain (`dockge.<base>`, `jellyfin.<base>` and
+`n8n.<base>` are used), or set exact names with `NX_LIVE_DOMAIN_DOCKGE`,
+`NX_LIVE_DOMAIN_JELLYFIN` and `NX_LIVE_DOMAIN_N8N`. With an IPv4 target and no variable,
+the test uses `dockge.<ip-with-dashes>.sslip.io`, `jellyfin.<ip-with-dashes>.sslip.io` and
+`n8n.<ip-with-dashes>.sslip.io`. Set `NX_LIVE_SSL=false` for an HTTP-only run without
+certificates; `NX_LIVE_SSL_EMAIL` changes the Let’s Encrypt e-mail. The test checks DNS
+resolution, preflight validation (invalid domain and empty e-mail refused), local
+listening on `127.0.0.1` only, the Nginx virtual host, local and external domain access,
+the certificate and `certbot.timer`, n8n public URL variables and Dockge `/opt/stacks`
+preservation. It then uninstalls each service from Services and verifies that the stack,
+files, port, Nginx site and certificate are removed while Nginx and Docker remain:
+
+```bash
+NX_LIVE_HOST=203.0.113.10 NX_LIVE_PORT=22 NX_LIVE_USER=root NX_LIVE_PASS='password' \
+  NX_LIVE_DOMAIN=lab.example.com npx vitest run tests/live-new-services-domain.test.ts
+```
+
+Run the two new test files one after another, not in parallel on the same target. Use
+different domains for repeated HTTPS runs to stay within Let’s Encrypt limits.
 
 To validate a real installation manually:
 

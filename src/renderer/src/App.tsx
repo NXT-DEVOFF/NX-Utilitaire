@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { ToastProvider, useToast } from './lib/toast'
@@ -59,8 +59,22 @@ class PageErrorBoundary extends React.Component<{ children: React.ReactNode }, {
 function NotificationToasts(): null {
   const toast = useToast()
   const { language, t } = useI18n()
+  const downloadedVersion = useRef('')
   useEffect(() => {
     return window.nx.events.on((event) => {
+      if (event.type === 'app-update') {
+        const update = event.update
+        if (update.state === 'downloaded' && update.latestVersion && downloadedVersion.current !== update.latestVersion) {
+          downloadedVersion.current = update.latestVersion
+          toast.success(
+            t('Mise à jour prête'),
+            t('La version {version} a été téléchargée et s’installera à la fermeture de l’application. Vous pouvez aussi redémarrer depuis les Paramètres.', {
+              version: update.latestVersion
+            })
+          )
+        }
+        return
+      }
       if (event.type === 'notification') {
         const n = event.notification
         const title = localizeBackendText(n.title, language, t)
@@ -118,7 +132,7 @@ export default function App(): JSX.Element {
       <ToastProvider enabled={settings?.notifications ?? true}>
         <NotificationToasts />
         <div className="flex h-screen overflow-hidden">
-          <Sidebar page={page} navigate={navigate} open={sidebarOpen} onClose={() => setSidebarOpen(false)} version={appInfo?.version ?? '1.1.0'} />
+          <Sidebar page={page} navigate={navigate} open={sidebarOpen} onClose={() => setSidebarOpen(false)} version={appInfo?.version ?? '1.2.0'} />
           <div className="flex min-w-0 flex-1 flex-col">
             <Topbar navigate={navigate} onMenu={() => setSidebarOpen(true)} />
             <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">

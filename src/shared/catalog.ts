@@ -23,9 +23,9 @@ export const CATALOG: Software[] = [
     name: 'Pterodactyl Wings',
     category: 'panels',
     description:
-      'Démon de nœud Pterodactyl. Installe Docker, Wings, le service systemd et configure le nœud avec le jeton généré par votre panel.',
+      'Démon de nœud Pterodactyl. Installe Docker, Wings, le service systemd et configure le nœud avec une clé Application API du panel.',
     compatibility: 'Ubuntu, Debian (et dérivés), AlmaLinux, Rocky, RHEL, CentOS, Oracle Linux, Fedora — x86_64 ou arm64',
-    prerequisites: ['Panel Pterodactyl fonctionnel', 'Nœud créé dans le panel avec ID et jeton', 'Docker sera installé si absent'],
+    prerequisites: ['Panel Pterodactyl fonctionnel', 'Nœud créé dans le panel (ID et clé Application API)', 'Docker sera installé si absent'],
     docsUrl: 'https://pterodactyl.io/',
     status: 'available',
     installerId: 'wings',

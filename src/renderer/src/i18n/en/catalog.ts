@@ -40,8 +40,8 @@ const catalog: Record<string, string> = {
   'En ligne': 'Online',
   Erreur: 'Error',
   'Hors ligne': 'Offline',
-  'ID {id}, jeton et adresse du panel remplis. {count} allocation(s) configurée(s) sur le nœud.':
-    'ID {id}, token and panel address filled in. {count} allocation(s) configured on the node.',
+  'ID {id} et adresse du panel remplis ; la clé Application API est reportée dans le champ Wings. {count} allocation(s) configurée(s) sur le nœud.':
+    'ID {id} and panel address filled in; the Application API key is copied into the Wings field. {count} allocation(s) configured on the node.',
   'Identifiants & base de données': 'Credentials & database',
   'Impossible de récupérer les versions officielles.': 'Unable to fetch official versions.',
   Injoignable: 'Unreachable',
@@ -63,8 +63,8 @@ const catalog: Record<string, string> = {
     'Versions come only from official sources (GitHub releases or distribution repositories).',
   Logiciel: 'Software',
   'Logiciel & version': 'Software & version',
-  'L’assistant crée l’emplacement, le nœud et les allocations via l’API Application du panel, puis remplit l’ID du nœud, le jeton et l’adresse du panel (ports et allocations inclus).':
-    'The assistant creates the location, node and allocations through the panel Application API, then fills in the node ID, token and panel address (ports and allocations included).',
+  'L’assistant crée l’emplacement, le nœud et les allocations via l’API Application du panel, puis remplit l’ID du nœud, l’adresse du panel et la clé Application API pour Wings.':
+    'The assistant creates the location, node and allocations through the panel Application API, then fills in the node ID, panel address and the Application API key for Wings.',
   'L’assistant crée un nœud pour un seul VPS : sélectionnez un seul serveur avant d’utiliser les valeurs Wings.':
     'The assistant creates a node for one VPS only: select a single server before using the Wings values.',
   'Mode simulation': 'Simulation mode',

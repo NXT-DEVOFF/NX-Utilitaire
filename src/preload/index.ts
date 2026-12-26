@@ -9,6 +9,12 @@ const api: NxApi = {
     getInfo: () => ipcRenderer.invoke('app:info'),
     overview: () => ipcRenderer.invoke('app:overview')
   },
+  updates: {
+    status: () => ipcRenderer.invoke('updates:status'),
+    check: () => ipcRenderer.invoke('updates:check'),
+    install: () => ipcRenderer.invoke('updates:install'),
+    openReleasePage: () => ipcRenderer.invoke('updates:openReleasePage')
+  },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch: Partial<Settings>) => ipcRenderer.invoke('settings:update', patch),

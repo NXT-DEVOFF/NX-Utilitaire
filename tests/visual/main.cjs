@@ -340,6 +340,30 @@ const main = async () => {
       console.log(`[${pageOk ? 'OK' : 'KO'}] ${page.key} — title="${audit.title}" lang=${audit.lang} theme=${audit.theme} french=${audit.french.length} lowContrast=${audit.lowContrast.length}`)
     }
 
+    // Check every conditional application-update status on the Settings page
+    // (downloaded is already checked above by the regular Settings page audit).
+    await clickPage('settings')
+    report.updateStates = []
+    const updateStates = [
+      { name: 'idle', patch: { state: 'idle', mode: 'installed', canCheck: true, canInstall: false, installOnQuit: false, error: '' } },
+      { name: 'checking', patch: { state: 'checking', canCheck: true, canInstall: false, installOnQuit: false, error: '' } },
+      { name: 'downloading', patch: { state: 'downloading', percent: 47.6, transferred: 52428800, total: 104857600, bytesPerSecond: 5242880, canCheck: true, canInstall: false, installOnQuit: false, error: '' } },
+      { name: 'up-to-date', patch: { state: 'up-to-date', latestVersion: '1.2.0', percent: 0, transferred: 0, total: 0, bytesPerSecond: 0, canCheck: true, canInstall: false, installOnQuit: false, error: '' } },
+      { name: 'error', patch: { state: 'error', error: 'Impossible de joindre GitHub. Vérifiez votre connexion Internet.', percent: 0, transferred: 0, total: 0, bytesPerSecond: 0, canCheck: true, canInstall: false, installOnQuit: false } },
+      { name: 'unsupported', patch: { state: 'unsupported', mode: 'development', canCheck: false, canInstall: false, installOnQuit: false, error: '' } }
+    ]
+    for (const item of updateStates) {
+      await evaluate(`window.__nxVisual.setUpdateStatus(${JSON.stringify(item.patch)})`)
+      await sleep(120)
+      await nextFrame()
+      const stateRaw = await evaluate(AUDIT_SCRIPT)
+      const stateAudit = typeof stateRaw === 'string' ? JSON.parse(stateRaw) : stateRaw
+      const stateOk = stateAudit.lang === 'en' && stateAudit.theme === 'light' && stateAudit.french.length === 0 && stateAudit.lowContrast.length === 0
+      if (!stateOk) failed = true
+      report.updateStates.push({ state: item.name, ok: stateOk, ...stateAudit })
+      console.log(`[${stateOk ? 'OK' : 'KO'}] settings update state ${item.name} — french=${stateAudit.french.length} lowContrast=${stateAudit.lowContrast.length}`)
+    }
+
     // Also check the notification panel (backend monitoring titles/messages) opened from the top bar.
     await clickPage('dashboard')
     await evaluate(`(() => { const el = document.querySelector('[data-panel="notifications"]'); if (!el) throw new Error('missing notifications button'); el.click(); return true })()`)
@@ -369,7 +393,7 @@ const main = async () => {
   console.log('Report:', reportPath)
   if (report.error) console.log('Error:', report.error)
   if (consoleErrors.length) console.log('Console errors:', JSON.stringify(consoleErrors, null, 2))
-  for (const p of [...report.pages, ...report.panels]) {
+  for (const p of [...report.pages, ...report.panels, ...(report.updateStates || [])]) {
     if (p.french.length) console.log(`French leftovers [${p.key}]:`, JSON.stringify(p.french, null, 2))
     if (p.lowContrast.length) console.log(`Low contrast [${p.key}]:`, JSON.stringify(p.lowContrast, null, 2))
   }

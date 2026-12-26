@@ -25,13 +25,13 @@ const fields: ParamField[] = [
     help: 'Utilisez l’assistant « Créer le nœud dans le panel » à l’étape précédente, ou créez le nœud dans le panel (Admin → Nodes) : l’ID est affiché en haut de la fiche du nœud.'
   },
   {
-    key: 'node_token',
-    label: 'Jeton de configuration du nœud',
+    key: 'deploy_token',
+    label: 'Clé Application API pour Wings',
     type: 'password',
     secret: true,
     required: true,
     group: 'access',
-    help: 'Généré par le panel pour le nœud (onglet « Configuration » ou assistant « Créer le nœud dans le panel »). NX-UTILITAIRE n’invente jamais ce jeton.'
+    help: 'Clé Application API du panel (ptla_…, Admin → Application API, droits lecture et écriture sur Nodes) ou jeton du bouton « Generate Token » de l’onglet Configuration du nœud. Wings s’en sert pour récupérer la configuration du nœud ; NX-UTILITAIRE n’invente jamais cette clé.'
   },
   {
     key: 'docker_network',
@@ -39,7 +39,7 @@ const fields: ParamField[] = [
     type: 'text',
     group: 'advanced',
     placeholder: 'pterodactyl_nw',
-    help: 'Nom d’un réseau Docker bridge à créer s’il n’existe pas. Le domaine, les ports et le SSL du nœud sont définis dans le panel et appliqués par Wings via le jeton.'
+    help: 'Nom d’un réseau Docker bridge à créer s’il n’existe pas. Le domaine, les ports et le SSL du nœud sont définis dans le panel et appliqués par Wings via la configuration du nœud.'
   }
 ]
 
@@ -70,7 +70,7 @@ export const wingsInstaller: InstallerModule = {
     const eu = validateUrl(p.panel_url ?? '')
     checks.push(check('Adresse du Panel', !eu, eu ?? p.panel_url))
     checks.push(check('ID du nœud', /^\d{1,10}$/.test(p.node_id ?? ''), /^\d{1,10}$/.test(p.node_id ?? '') ? `Nœud ${p.node_id}` : 'ID numérique requis.'))
-    checks.push(check('Jeton de configuration', Boolean(p.node_token && p.node_token.length >= 10), p.node_token ? 'Jeton fourni' : 'Le jeton généré par le panel est requis.'))
+    checks.push(check('Clé Application API', Boolean(p.deploy_token && p.deploy_token.length >= 10), p.deploy_token ? 'Clé fournie' : 'La clé Application API du panel est requise (droits lecture et écriture sur Nodes).'))
     if (p.docker_network) {
       checks.push(check('Réseau Docker', NETWORK_RE.test(p.docker_network), NETWORK_RE.test(p.docker_network) ? p.docker_network : 'Nom de réseau invalide.'))
     }
@@ -85,7 +85,7 @@ export const wingsInstaller: InstallerModule = {
     if (!/^v\d+\.\d+\.\d+$/.test(ctx.version)) throw new Error('Version Wings invalide.')
     if (validateUrl(p.panel_url ?? '')) throw new Error('Adresse du Panel invalide.')
     if (!/^\d{1,10}$/.test(p.node_id ?? '')) throw new Error('ID de nœud invalide.')
-    if (!p.node_token) throw new Error('Jeton de configuration du nœud requis.')
+    if (!p.deploy_token) throw new Error('Clé Application API pour Wings requise.')
     if (p.docker_network && !NETWORK_RE.test(p.docker_network)) throw new Error('Nom de réseau Docker invalide.')
     const networkStep = p.docker_network
       ? `if ! docker network inspect "$NX_DOCKER_NETWORK" >/dev/null 2>&1; then
@@ -128,15 +128,21 @@ RestartSec=5s
 WantedBy=multi-user.target
 NXUNIT
 systemctl daemon-reload
-/usr/local/bin/wings --version
+if ! /usr/local/bin/wings version | grep -q "^wings v"; then
+  echo "Binaire Wings invalide : la commande « wings version » a échoué." >&2
+  exit 1
+fi
 `,
-          verify: 'test -x /usr/local/bin/wings && /usr/local/bin/wings --version && test -f /etc/systemd/system/wings.service'
+          verify: 'test -x /usr/local/bin/wings && /usr/local/bin/wings version | grep -q "^wings v" && test -f /etc/systemd/system/wings.service'
         },
         {
           id: 'configure',
-          title: 'Configuration du nœud via le jeton du Panel',
+          title: 'Configuration du nœud via la clé Application API',
           description: 'Commande officielle « wings configure »',
-          script: `/usr/local/bin/wings configure --panel-url "$NX_PANEL_URL" --token "$NX_NODE_TOKEN" --node "$NX_NODE_ID" --config-path /etc/pterodactyl/config.yml --override </dev/null
+          script: `if ! /usr/local/bin/wings configure --panel-url "$NX_PANEL_URL" --token "$NX_DEPLOY_TOKEN" --node "$NX_NODE_ID" --config-path /etc/pterodactyl/config.yml --override </dev/null; then
+  echo "Échec de « wings configure ». Vérifiez l’adresse du panel, l’ID du nœud et la clé Application API (droits lecture et écriture sur Nodes, ou jeton « Generate Token » du nœud)." >&2
+  exit 1
+fi
 chmod 600 /etc/pterodactyl/config.yml
 test -s /etc/pterodactyl/config.yml
 ${networkStep}echo "Configuration du nœud écrite dans /etc/pterodactyl/config.yml"
@@ -162,7 +168,7 @@ systemctl is-active wings.service
           id: 'verify',
           title: 'Vérification de Wings',
           script: `systemctl is-active --quiet wings.service
-/usr/local/bin/wings --version
+/usr/local/bin/wings version
 test -s /etc/pterodactyl/config.yml && echo "Config: OK"
 systemctl show wings.service -p ActiveEnterTimestamp --value
 echo "Vérifiez dans le panel que le nœud est en ligne (voyant vert)."
@@ -174,7 +180,7 @@ echo "Vérifiez dans le panel que le nœud est en ligne (voyant vert)."
         uninstallable: true,
         result: {
           notes: [
-            'Le domaine, les ports et le certificat SSL du nœud proviennent de la configuration du panel (jeton).',
+            'Le domaine, les ports et le certificat SSL du nœud proviennent de la configuration du panel (récupérée avec la clé Application API).',
             'Wings démarre un serveur API sur le port défini dans le panel (8080 par défaut). Vérifiez que le nœud passe en ligne dans le panel.',
             'Docker a été installé ou vérifié sur ce VPS.'
           ]
@@ -186,7 +192,7 @@ echo "Vérifiez dans le panel que le nœud est en ligne (voyant vert)."
   async verifyInstallation(ctx: InstallerContext): Promise<VerifyResult> {
     const p = ctx.params
     const res = await ctx.exec(
-      `echo "ACTIVE=$(systemctl is-active wings.service 2>/dev/null || true)"; echo "VERSION=$(/usr/local/bin/wings --version 2>/dev/null | head -n 1 || true)"; echo "CONFIG=$(test -s /etc/pterodactyl/config.yml && echo ok || echo absent)"; echo "DOCKER=$(systemctl is-active docker 2>/dev/null || true)"`
+      `echo "ACTIVE=$(systemctl is-active wings.service 2>/dev/null || true)"; echo "VERSION=$(/usr/local/bin/wings version 2>/dev/null | head -n 1 || true)"; echo "CONFIG=$(test -s /etc/pterodactyl/config.yml && echo ok || echo absent)"; echo "DOCKER=$(systemctl is-active docker 2>/dev/null || true)"`
     )
     const vals: Record<string, string> = {}
     for (const line of res.stdout.split('\n')) {
@@ -233,7 +239,7 @@ if ! curl -fsSL -o "$TMP" "https://github.com/pterodactyl/wings/releases/downloa
   exit 1
 fi
 chmod 755 "$TMP"
-if ! "$TMP" --version; then
+if ! "$TMP" version | grep -q "^wings v"; then
   rm -f "$TMP"
   echo "Binaire Wings invalide." >&2
   exit 1
@@ -258,7 +264,7 @@ if ! systemctl is-active --quiet wings.service; then restore_wings; exit 1; fi
 rm -f "$OLD"
 echo "Wings \${NX_VERSION} installé."
 `,
-        verify: '/usr/local/bin/wings --version && systemctl is-active --quiet wings.service && test -s /etc/pterodactyl/config.yml && echo "Wings opérationnel"'
+        verify: '/usr/local/bin/wings version | grep -q "^wings v" && systemctl is-active --quiet wings.service && test -s /etc/pterodactyl/config.yml && echo "Wings opérationnel"'
       }
     ]
   },

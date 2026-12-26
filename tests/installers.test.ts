@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -65,7 +65,7 @@ const SAMPLE_OVERRIDES: Record<string, string> = {
   web_password: 'WebPass_2026',
   panel_url: 'https://panel.example.com',
   node_id: '1',
-  node_token: 'node-token-abcdef123456',
+  deploy_token: 'ptla_abcdef1234567890',
   redis_password: 'RedisPass_2026',
   admin_user: 'admin',
   docker_network: 'pterodactyl_nw',
@@ -113,14 +113,37 @@ function sampleParams(installerId: string, secretMarker?: string): Record<string
   return params
 }
 
-function bashSyntaxCheck(script: string, label: string): void {
+// Asynchronous spawn keeps the worker free to answer Vitest RPC calls while bash parses long scripts.
+function bashSyntaxCheck(script: string, label: string): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nx-test-'))
   const file = path.join(dir, 'script.sh')
   fs.writeFileSync(file, `#!/usr/bin/env bash\nset -euo pipefail\n${script}\n`, 'utf8')
-  const res = spawnSync('bash', ['-n', file], { encoding: 'utf8' })
-  fs.rmSync(dir, { recursive: true, force: true })
-  if (res.error) throw res.error
-  expect(res.status, `Syntaxe bash invalide pour ${label} : ${res.stderr}`).toBe(0)
+  return new Promise((resolve, reject) => {
+    const child = spawn('bash', ['-n', file], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let stderr = ''
+    let settled = false
+    const finish = (fn: () => void): void => {
+      if (settled) return
+      settled = true
+      fs.rmSync(dir, { recursive: true, force: true })
+      fn()
+    }
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      stderr += chunk
+    })
+    child.on('error', (err) => finish(() => reject(err)))
+    child.on('close', (code) => {
+      finish(() => {
+        try {
+          expect(code, `Syntaxe bash invalide pour ${label} : ${stderr}`).toBe(0)
+          resolve()
+        } catch (err) {
+          reject(err)
+        }
+      })
+    })
+  })
 }
 
 describe('Catalogue et registre', () => {
@@ -172,8 +195,8 @@ describe('Plans d’installation', () => {
       for (const step of plan.steps) {
         expect(step.title.length).toBeGreaterThan(2)
         expect(step.script.trim().length).toBeGreaterThan(0)
-        bashSyntaxCheck(step.script, `${installer.id}:${step.id}`)
-        if (step.verify) bashSyntaxCheck(step.verify, `${installer.id}:${step.id}:verify`)
+        await bashSyntaxCheck(step.script, `${installer.id}:${step.id}`)
+        if (step.verify) await bashSyntaxCheck(step.verify, `${installer.id}:${step.id}:verify`)
       }
       const summary = installer.getResultSummary(dummyCtx(params, version))
       expect(summary).toBeTruthy()
@@ -205,14 +228,104 @@ describe('Plans d’installation', () => {
     expect(script).toContain('certbot --nginx')
     expect(script).toContain("https://getcomposer.org/installer")
     expect(script).not.toContain('featherpanel')
-    // Debian (et Ubuntu sans PHP 8.3) : dépôt Sury, PHP 8.3 explicite et cron installé.
+    // Debian 12/13 (et Ubuntu sans PHP 8.3) : dépôt Sury signé, PHP 8.3, extensions vérifiées et cron installé.
     expect(script).toContain('https://packages.sury.org/php/')
+    expect(script).toContain('ensure_php83_repo()')
+    expect(script).toContain('. /etc/os-release')
+    expect(script).toContain('DEBIAN_CODENAME')
+    expect(script).toContain('UBUNTU_CODENAME')
+    expect(script).toContain('signed-by=/etc/apt/keyrings/sury-php.gpg')
+    expect(script).toContain('https://packages.sury.org/php/ $CODENAME main')
+    expect(script).toContain('PHP 8.3 indisponible dans le dépôt Sury')
+    expect(script).toContain('php8.3-common')
+    expect(script).toContain('Extension PHP 8.3 manquante')
     expect(script).toContain('systemctl enable --now php8.3-fpm cron')
     expect(script).toContain('runuser -u www-data -- php8.3 artisan')
     expect(script).toContain('ExecStart=/usr/bin/php8.3 /var/www/pterodactyl/artisan')
     expect(script).toContain('location ^~ /assets/')
     expect(script).not.toContain('sudo -u www-data')
     expect(script).not.toContain('ppa:ondrej/php')
+  })
+
+  it('Pterodactyl : le dépôt Sury résout Debian 12/13, Ubuntu, LMDE et refuse un nom de code invalide', async () => {
+    const installer = getInstaller('pterodactyl')
+    const plan = await installer.generatePlan(dummyCtx(sampleParams('pterodactyl'), 'v2.0.0'))
+    const system = plan.steps.find((s) => s.id === 'system')!.script
+    const start = system.indexOf('ensure_php83_repo() {')
+    const end = system.indexOf('\n}\nexport DEBIAN_FRONTEND', start) + 2
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+    const helper = system.slice(start, end)
+    const prelude = `apt-cache() { if [ "\${HAS_PHP83:-0}" = "1" ] || [ -s "\${SURY_LIST:-}" ]; then return 0; fi; return 1; }
+apt-get() { printf '%s\\n' "$*" >> "$APT_LOG"; return 0; }
+curl() { printf 'KEY\\n'; }
+gpg() { while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then shift; : > "$1"; fi; shift; done; cat >/dev/null; }
+install() { return 0; }
+chmod() { return 0; }
+lsb_release() { printf '%s\\n' "\${FALLBACK_CODENAME:-}"; }
+`
+    const runCase = (osRelease: string, opts: { hasPhp83?: boolean; fallback?: string } = {}) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nx-sury-'))
+      const native = (p: string) => p.replace(/\\/g, '/')
+      const keyrings = path.join(dir, 'keyrings')
+      const sources = path.join(dir, 'sources')
+      fs.mkdirSync(keyrings)
+      fs.mkdirSync(sources)
+      const osFile = path.join(dir, 'os-release')
+      fs.writeFileSync(osFile, osRelease, 'utf8')
+      const listFile = native(path.join(sources, 'sury-php.list'))
+      const logFile = native(path.join(dir, 'apt.log'))
+      const script = helper
+        .replaceAll('/etc/os-release', native(osFile))
+        .replaceAll('/etc/apt/keyrings', native(keyrings))
+        .replaceAll('/etc/apt/sources.list.d', native(sources))
+      const res = spawnSync('bash', ['-c', `${prelude}${script}\nensure_php83_repo\n`], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          SURY_LIST: listFile,
+          APT_LOG: logFile,
+          HAS_PHP83: opts.hasPhp83 ? '1' : '0',
+          FALLBACK_CODENAME: opts.fallback ?? ''
+        }
+      })
+      const list = fs.existsSync(listFile) ? fs.readFileSync(listFile, 'utf8') : ''
+      const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : ''
+      const keyring = native(path.join(keyrings, 'sury-php.gpg'))
+      fs.rmSync(dir, { recursive: true, force: true })
+      return { status: res.status, stderr: res.stderr, list, log, keyring }
+    }
+
+    const debian12 = runCase('ID=debian\nVERSION_CODENAME=bookworm\n')
+    expect(debian12.status, debian12.stderr).toBe(0)
+    expect(debian12.list).toBe(`deb [signed-by=${debian12.keyring}] https://packages.sury.org/php/ bookworm main\n`)
+
+    const debian13 = runCase('ID=debian\nVERSION_CODENAME=trixie\n')
+    expect(debian13.status, debian13.stderr).toBe(0)
+    expect(debian13.list).toContain('https://packages.sury.org/php/ trixie main')
+
+    const ubuntu2204 = runCase('ID=ubuntu\nID_LIKE=debian\nVERSION_CODENAME=jammy\nUBUNTU_CODENAME=jammy\nDEBIAN_CODENAME=bookworm\n')
+    expect(ubuntu2204.status, ubuntu2204.stderr).toBe(0)
+    expect(ubuntu2204.list).toContain('https://packages.sury.org/php/ jammy main')
+
+    const lmde7 = runCase('ID=linuxmint\nID_LIKE=debian\nVERSION_CODENAME=gigi\nDEBIAN_CODENAME=trixie\n')
+    expect(lmde7.status, lmde7.stderr).toBe(0)
+    expect(lmde7.list).toContain('https://packages.sury.org/php/ trixie main')
+
+    const fallback = runCase('ID=debian\n', { fallback: 'trixie' })
+    expect(fallback.status, fallback.stderr).toBe(0)
+    expect(fallback.list).toContain('https://packages.sury.org/php/ trixie main')
+
+    // Ubuntu 24.04 fournit déjà PHP 8.3 : aucun dépôt Sury ni apt-get n’est nécessaire.
+    const ubuntu2404 = runCase('ID=ubuntu\nVERSION_CODENAME=noble\n', { hasPhp83: true })
+    expect(ubuntu2404.status, ubuntu2404.stderr).toBe(0)
+    expect(ubuntu2404.list).toBe('')
+    expect(ubuntu2404.log).toBe('')
+
+    const missingCodename = runCase('ID=debian\n')
+    expect(missingCodename.status).not.toBe(0)
+    expect(missingCodename.stderr).toContain('Nom de code Debian/Ubuntu introuvable')
+    expect(missingCodename.list).toBe('')
   })
 
   it('Pterodactyl : sans SSL, aucune étape certbot', async () => {
@@ -242,7 +355,11 @@ describe('Plans d’installation', () => {
     expect(update.script).toContain('pterodactyl/panel/releases/download/$NX_VERSION/panel.tar.gz')
     expect(update.script).toContain("'version'")
     expect(update.script).toContain('ARCHIVE_VERSION')
-    expect(update.script).toContain('php8.3 -m 2>/dev/null | grep -qix intl')
+    expect(update.script).toContain('ensure_php83_repo()')
+    expect(update.script).toContain('PHP 8.3 requis pour Pterodactyl $TARGET')
+    expect(update.script).toContain('grep -qix intl <<< "$PHP83_MODULES"')
+    expect(update.script).toContain('DEBIAN_FRONTEND=noninteractive apt-get install -y php8.3-intl')
+    expect(update.script).not.toContain('apt-get install -y php8.3-cli')
     expect(update.script).toContain('CURRENT_VERSION=')
     expect(update.script).toContain('version_compare($argv[1], "1.12.0", ">=")')
     expect(update.script).toContain('/var/www/pterodactyl-2.0')
@@ -280,8 +397,8 @@ describe('Plans d’installation', () => {
     expect(restart.verify).toContain('https://panel.example.com/')
     expect(restart.verify).toContain("grep -qi 'pterodactyl'")
     for (const step of steps) {
-      bashSyntaxCheck(step.script, `pterodactyl:update:${step.id}`)
-      if (step.verify) bashSyntaxCheck(step.verify, `pterodactyl:update:${step.id}:verify`)
+      await bashSyntaxCheck(step.script, `pterodactyl:update:${step.id}`)
+      if (step.verify) await bashSyntaxCheck(step.verify, `pterodactyl:update:${step.id}:verify`)
     }
   })
 
@@ -310,8 +427,8 @@ describe('Plans d’installation', () => {
     expect(steps[2].script).toContain('if [ "$MAJOR_UPGRADE" = "1" ]; then')
     expect(steps[2].verify).toContain('http://127.0.0.1/')
     for (const step of steps) {
-      bashSyntaxCheck(step.script, `pterodactyl:update:${step.id}`)
-      if (step.verify) bashSyntaxCheck(step.verify, `pterodactyl:update:${step.id}:verify`)
+      await bashSyntaxCheck(step.script, `pterodactyl:update:${step.id}`)
+      if (step.verify) await bashSyntaxCheck(step.verify, `pterodactyl:update:${step.id}:verify`)
     }
   })
 
@@ -449,18 +566,24 @@ describe('Plans d’installation', () => {
     expect(withDomain.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx'])
     expect(withDomain[1].script).toContain('/etc/nginx/sites-enabled/featherpanel.conf')
     expect(withDomain[1].script).toContain('nginx -t && systemctl reload nginx')
-    bashSyntaxCheck(withDomain[1].script, 'featherpanel:uninstall-nginx')
+    await bashSyntaxCheck(withDomain[1].script, 'featherpanel:uninstall-nginx')
     const direct = await installer.uninstall!(dummyCtx({ ...sampleParams('featherpanel'), domain: '', ssl: 'false' }, 'stable'))
     expect(direct.map((s) => s.id)).toEqual(['uninstall'])
   })
 
-  it('Wings : utilise la commande officielle « wings configure » et ne fabrique aucun jeton', async () => {
+  it('Wings : utilise « wings version », la commande officielle « wings configure » avec la clé Application API et ne fabrique aucun jeton', async () => {
     const installer = getInstaller('wings')
     const plan = await installer.generatePlan(dummyCtx(sampleParams('wings'), 'v1.13.6'))
     const script = plan.steps.map((s) => s.script).join('\n')
-    expect(script).toContain('wings configure --panel-url "$NX_PANEL_URL" --token "$NX_NODE_TOKEN" --node "$NX_NODE_ID"')
+    expect(script).toContain('wings configure --panel-url "$NX_PANEL_URL" --token "$NX_DEPLOY_TOKEN" --node "$NX_NODE_ID"')
+    expect(script).toContain('/usr/local/bin/wings version')
     expect(script).toContain('https://github.com/pterodactyl/wings/releases/download/${NX_VERSION}/wings_linux_${WARCH}')
-    expect(() => installer.generatePlan(dummyCtx({ ...sampleParams('wings'), node_token: '' }, 'v1.13.6'))).toThrow()
+    expect(() => installer.generatePlan(dummyCtx({ ...sampleParams('wings'), deploy_token: '' }, 'v1.13.6'))).toThrow()
+    const allSteps = plan.steps.map((s) => `${s.script}\n${s.verify ?? ''}`).join('\n')
+    expect(allSteps).not.toMatch(/wings[^\n]*--version/)
+    expect(script).toContain('if ! /usr/local/bin/wings version | grep -q "^wings v"')
+    expect(installer.fields.find((f) => f.key === 'deploy_token')).toMatchObject({ type: 'password', secret: true, required: true })
+    expect(installer.fields.some((f) => f.key === 'node_token')).toBe(false)
   })
 
   it('phpMyAdmin : refuse une version non officielle', async () => {
@@ -560,7 +683,7 @@ describe('Plans d’installation', () => {
       expect(steps[0].script).toContain('down -v --remove-orphans')
       expect(steps[0].script).toContain('rm -rf')
       for (const step of steps) {
-        bashSyntaxCheck(step.script, `${id}:uninstall:${step.id}`)
+        await bashSyntaxCheck(step.script, `${id}:uninstall:${step.id}`)
       }
     }
   })
@@ -572,7 +695,7 @@ describe('Plans d’installation', () => {
       const steps = await installer.uninstall!(dummyCtx(sampleParams(id), SAMPLE_VERSION[id]))
       expect(steps.length).toBeGreaterThan(0)
       for (const step of steps) {
-        bashSyntaxCheck(step.script, `${id}:uninstall:${step.id}`)
+        await bashSyntaxCheck(step.script, `${id}:uninstall:${step.id}`)
         expect(step.script).not.toMatch(/DROP DATABASE|purge -y (mariadb|mysql|postgresql)/i)
       }
       const plan = await installer.generatePlan(dummyCtx(sampleParams(id), SAMPLE_VERSION[id]))
@@ -604,7 +727,7 @@ describe('Plans d’installation', () => {
       expect(sslStep, `${id} supprime le certificat SSL`).toBeDefined()
       expect(sslStep!.env).toEqual({ NX_DOMAIN: `${id}.example.test` })
       expect(sslStep!.script).toContain('certbot delete --cert-name "$NX_DOMAIN" --non-interactive')
-      bashSyntaxCheck(sslStep!.script, `${id}:uninstall-ssl`)
+      await bashSyntaxCheck(sslStep!.script, `${id}:uninstall-ssl`)
       const ipSteps = await getInstaller(id).uninstall!(dummyCtx({ ...sampleParams(id), access_mode: 'ip' }, SAMPLE_VERSION[id]))
       expect(ipSteps.some((s) => s.id === 'uninstall-ssl'), `${id} ne touche pas aux certificats en mode IP`).toBe(false)
     }
@@ -624,7 +747,7 @@ describe('Plans d’installation', () => {
     expect(pteroHttp[0].script).toContain('/etc/nginx/sites-enabled/pterodactyl.conf')
     expect(pteroHttp[0].script).toContain('/var/www/pterodactyl')
     expect(pteroHttp[0].script).not.toMatch(/DROP DATABASE|DROP USER|apt-get (remove|purge)|dnf remove/i)
-    bashSyntaxCheck(pteroHttp[0].script, 'pterodactyl:uninstall')
+    await bashSyntaxCheck(pteroHttp[0].script, 'pterodactyl:uninstall')
     const pteroHttps = await getInstaller('pterodactyl').uninstall!(dummyCtx({ ...pteroBase, ssl: 'true' }, 'v1.15.3'))
     expect(pteroHttps.map((s) => s.id)).toEqual(['uninstall', 'uninstall-ssl'])
     expect(pteroHttps[1].env).toEqual({ NX_DOMAIN: 'panel.example.com' })
@@ -641,8 +764,8 @@ describe('Plans d’installation', () => {
       expect(steps.length).toBeGreaterThan(0)
       expect(steps[0].env?.NX_VERSION, `${id} transmet NX_VERSION`).toBe(version)
       for (const step of steps) {
-        bashSyntaxCheck(step.script, `${id}:update:${step.id}`)
-        if (step.verify) bashSyntaxCheck(step.verify, `${id}:update:${step.id}:verify`)
+        await bashSyntaxCheck(step.script, `${id}:update:${step.id}`)
+        if (step.verify) await bashSyntaxCheck(step.verify, `${id}:update:${step.id}:verify`)
         expect(step.script).not.toMatch(/wings configure|htpasswd|DROP DATABASE/i)
       }
     }
@@ -657,6 +780,8 @@ describe('Plans d’installation', () => {
     const wings = await getInstaller('wings').update!(dummyCtx(sampleParams('wings'), 'v1.13.6'))
     expect(wings[0].script).toContain('wings_linux_${WARCH}')
     expect(wings[0].script).toContain('systemctl restart wings.service')
+    expect(wings[0].script).toContain('"$TMP" version')
+    expect(wings[0].script).not.toMatch(/wings[^\n]*--version/)
     expect(wings[0].script).not.toContain('wings configure')
     // Les 15 piles Docker Compose éligibles utilisent la mise à jour générique (pull + recréation, volumes conservés).
     const composeIds = ['beszel', 'cloudflare-tunnel', 'dockge', 'gitea', 'grafana', 'jellyfin', 'n8n', 'netdata', 'nginx-proxy-manager', 'portainer', 'prometheus', 'traefik', 'uptime-kuma', 'vaultwarden', 'watchtower']
@@ -684,8 +809,8 @@ describe('Plans d’installation', () => {
     expect(composeText).not.toContain('down -v')
     expect(composeText).not.toContain('rm -rf')
     for (const step of composeSteps) {
-      bashSyntaxCheck(step.script, `compose:update:${step.id}`)
-      if (step.verify) bashSyntaxCheck(step.verify, `compose:update:${step.id}:verify`)
+      await bashSyntaxCheck(step.script, `compose:update:${step.id}`)
+      if (step.verify) await bashSyntaxCheck(step.verify, `compose:update:${step.id}:verify`)
     }
   }, 60000)
 
@@ -704,13 +829,26 @@ describe('Plans d’installation', () => {
       expect(deploy.script).toContain(`image: ${c.image}`)
       expect(deploy.script).toContain(`\${NX_BIND_IP}:\${NX_PORT}:${c.internal}`)
       expect(deploy.env?.NX_BIND_IP).toBe('0.0.0.0')
-      expect(ipPlan.steps.find((s) => s.id === 'verify')!.script).toContain(c.health)
+      const verifyScript = ipPlan.steps.find((s) => s.id === 'verify')!.script
+      expect(verifyScript).toContain(c.health)
+      if (c.id === 'jellyfin') {
+        // /health répond 200 pendant le démarrage (état Degraded) : l’interface web doit aussi répondre.
+        expect(verifyScript).toContain('http://127.0.0.1:$NX_PORT/ || true')
+        expect(verifyScript).toContain('http://127.0.0.1:$NX_PORT/health || true')
+        expect(verifyScript.indexOf('/ || true')).toBeGreaterThan(-1)
+        expect(verifyScript.indexOf('/ || true')).toBeLessThan(verifyScript.indexOf('/health || true'))
+      }
       const domainParams = { ...base, access_mode: 'domain', domain: `${c.id}.example.test`, ssl: 'true', ssl_email: 'admin@example.com' }
       const domainPlan = await getInstaller(c.id).generatePlan(dummyCtx(domainParams, SAMPLE_VERSION[c.id]))
       expect(domainPlan.steps.find((s) => s.id === 'deploy')!.env?.NX_BIND_IP).toBe('127.0.0.1')
       expect(domainPlan.steps.map((s) => s.id)).toEqual(expect.arrayContaining(['proxy', 'ssl', 'web']))
+      const deployScript = deploy.script
+      if (c.id === 'n8n') expect(deployScript).toContain("chown -R 1000:1000 '/opt/n8n/n8n_data'")
       const uninstall = await getInstaller(c.id).uninstall!(dummyCtx(domainParams, SAMPLE_VERSION[c.id]))
-      expect(uninstall.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx'])
+      expect(uninstall.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx', 'uninstall-ssl'])
+      expect(uninstall[2].env?.NX_DOMAIN).toBe(`${c.id}.example.test`)
+      const noSslUninstall = await getInstaller(c.id).uninstall!(dummyCtx({ ...domainParams, ssl: 'false', ssl_email: '' }, SAMPLE_VERSION[c.id]))
+      expect(noSslUninstall.map((s) => s.id)).toEqual(['uninstall', 'uninstall-nginx'])
       if (c.id === 'dockge') {
         expect(uninstall[0].script).toContain("rm -rf '/opt/dockge'")
         expect(uninstall[0].script).not.toContain('/opt/stacks')
@@ -726,9 +864,18 @@ describe('Plans d’installation', () => {
     expect(domainEnv.NX_N8N_HOST).toBe('n8n.example.test')
     expect(domainEnv.NX_N8N_PROTOCOL).toBe('https')
     expect(domainEnv.NX_N8N_SECURE_COOKIE).toBe('true')
-    const ipEnv = (await getInstaller('n8n').generatePlan(dummyCtx(sampleParams('n8n'), 'latest'))).steps.find((s) => s.id === 'deploy')!.env!
-    expect(ipEnv.NX_N8N_PROTOCOL).toBe('http')
-    expect(ipEnv.NX_N8N_SECURE_COOKIE).toBe('false')
+    expect(domainEnv.NX_N8N_WEBHOOK_URL).toBe('https://n8n.example.test/')
+    const httpDomainParams = { ...n8nDomain, ssl: 'false', ssl_email: '' }
+    const httpDomainEnv = (await getInstaller('n8n').generatePlan(dummyCtx(httpDomainParams, 'latest'))).steps.find((s) => s.id === 'deploy')!.env!
+    expect(httpDomainEnv.NX_N8N_PROTOCOL).toBe('http')
+    expect(httpDomainEnv.NX_N8N_SECURE_COOKIE).toBe('false')
+    expect(httpDomainEnv.NX_N8N_WEBHOOK_URL).toBe('http://n8n.example.test/')
+    const ipPlan = await getInstaller('n8n').generatePlan(dummyCtx(sampleParams('n8n'), 'latest'))
+    const ipDeploy = ipPlan.steps.find((s) => s.id === 'deploy')!
+    expect(ipDeploy.env!.NX_N8N_PROTOCOL).toBe('http')
+    expect(ipDeploy.env!.NX_N8N_SECURE_COOKIE).toBe('false')
+    expect(ipDeploy.env!.NX_N8N_WEBHOOK_URL).toBe('http://203.0.113.10:5678/')
+    expect(ipDeploy.script).toContain('WEBHOOK_URL=\${NX_N8N_WEBHOOK_URL}')
   })
 
   it('chaque variable NX_* utilisée par une étape est fournie par un paramètre, NX_VERSION ou step.env', async () => {
@@ -1412,14 +1559,14 @@ describe('Choix du mode d’accès (adresse IP ou sous-domaine)', () => {
         if (mode === 'ip') Object.assign(params, { ssl: 'false' })
         const plan = await installer.generatePlan(dummyCtx(params, SAMPLE_VERSION[id]))
         expect(plan.steps.length).toBeGreaterThan(0)
-        for (const step of plan.steps) bashSyntaxCheck(step.script, `${id}:${mode}:${step.id}`)
+        for (const step of plan.steps) await bashSyntaxCheck(step.script, `${id}:${mode}:${step.id}`)
         if (installer.uninstall) {
           const steps = await installer.uninstall(dummyCtx(params, SAMPLE_VERSION[id]))
-          for (const step of steps) bashSyntaxCheck(step.script, `${id}:${mode}:uninstall:${step.id}`)
+          for (const step of steps) await bashSyntaxCheck(step.script, `${id}:${mode}:uninstall:${step.id}`)
         }
       }
     }
-  }, 60000)
+  }, 120000)
 
   it('en mode IP : aucun domaine requis, URL par adresse IP et aucun proxy Nginx', async () => {
     for (const id of webInstallers) {
@@ -1722,18 +1869,18 @@ describe('Analyse des sorties VPS', () => {
     expect(m.online).toBe(true)
   })
 
-  it('la vérification HTTP réessaie avant d’échouer (services lents au démarrage)', () => {
+  it('la vérification HTTP réessaie avant d’échouer (services lents au démarrage)', async () => {
     const snippet = httpCodeSnippet('http://127.0.0.1:$NX_PORT/', '200|302')
     expect(snippet).toContain('_try=1')
     expect(snippet).toContain('while [ "$_try" -le 30 ]')
     expect(snippet).toContain('sleep 3')
     expect(snippet).toContain('après 90 s')
     expect(snippet).toContain('case "$CODE" in 200|302) break ;; esac')
-    bashSyntaxCheck(snippet, 'httpCodeSnippet')
+    await bashSyntaxCheck(snippet, 'httpCodeSnippet')
     const custom = httpCodeSnippet('http://127.0.0.1/', '200', 5, 1)
     expect(custom).toContain('while [ "$_try" -le 5 ]')
     expect(custom).toContain('sleep 1')
-    bashSyntaxCheck(custom, 'httpCodeSnippet personnalisé')
+    await bashSyntaxCheck(custom, 'httpCodeSnippet personnalisé')
   })
 })
 
@@ -1904,15 +2051,28 @@ describe('Compatibilité des distributions Linux', () => {
   it('Pterodactyl : accepte Debian 12/13, Ubuntu 26.04 et Linux Mint 22 ; refuse Debian 11 en 2.x et Kali', async () => {
     const params = { ...sampleParams('pterodactyl'), access_mode: 'domain', domain: 'panel.example.com', ssl: 'false' }
     const debian12 = hostFactsOutput({ osId: 'debian', versionId: '12', prettyName: 'Debian GNU/Linux 12 (bookworm)', versionCodename: 'bookworm', debianCodename: 'bookworm' })
+    const debian13 = hostFactsOutput({ osId: 'debian', versionId: '13', prettyName: 'Debian GNU/Linux 13 (trixie)', versionCodename: 'trixie', debianCodename: 'trixie' })
     const debian11 = hostFactsOutput({ osId: 'debian', versionId: '11', prettyName: 'Debian GNU/Linux 11 (bullseye)', versionCodename: 'bullseye', debianCodename: 'bullseye' })
     const ubuntu26 = hostFactsOutput({ osId: 'ubuntu', versionId: '26.04', prettyName: 'Ubuntu 26.04 LTS', versionCodename: 'resolute', ubuntuCodename: 'resolute' })
     const mint22 = hostFactsOutput({ osId: 'linuxmint', versionId: '22', prettyName: 'Linux Mint 22', idLike: ['ubuntu', 'debian'], versionCodename: 'wilma', ubuntuCodename: 'noble' })
     const lmde6 = hostFactsOutput({ osId: 'linuxmint', versionId: '6', prettyName: 'LMDE 6 (faye)', idLike: ['debian'], versionCodename: 'faye', debianCodename: 'bookworm' })
+    const lmde7 = hostFactsOutput({ osId: 'linuxmint', versionId: '7', prettyName: 'LMDE 7 (gigi)', idLike: ['debian'], versionCodename: 'gigi', debianCodename: 'trixie' })
     const kali = hostFactsOutput({ osId: 'kali', versionId: '2025.2', prettyName: 'Kali GNU/Linux Rolling', idLike: ['debian'], versionCodename: 'kali-rolling' })
 
     const v2Debian12 = await preflightWithHost('pterodactyl', 'v2.0.0', params, debian12)
     expect(v2Debian12.ok, JSON.stringify(v2Debian12.checks)).toBe(true)
     expect(v2Debian12.checks.find((c) => c.label === 'Distribution Linux')?.status).toBe('ok')
+
+    const v1Debian12 = await preflightWithHost('pterodactyl', 'v1.15.3', params, debian12)
+    expect(v1Debian12.ok, JSON.stringify(v1Debian12.checks)).toBe(true)
+
+    for (const version of ['v1.15.3', 'v2.0.0']) {
+      const debian13Pre = await preflightWithHost('pterodactyl', version, params, debian13)
+      expect(debian13Pre.ok, `${version}: ${JSON.stringify(debian13Pre.checks)}`).toBe(true)
+      const d13 = debian13Pre.checks.find((c) => c.label === 'Distribution Linux')
+      expect(d13?.status, `${version}: ${d13?.detail}`).toBe('ok')
+      expect(d13?.detail, version).toContain('Debian GNU/Linux 13')
+    }
 
     const v1Debian11 = await preflightWithHost('pterodactyl', 'v1.15.3', params, debian11)
     expect(v1Debian11.checks.find((c) => c.label === 'Distribution Linux')?.status).toBe('ok')
@@ -1933,6 +2093,10 @@ describe('Compatibilité des distributions Linux', () => {
       const lmdeCheck = lmde.checks.find((c) => c.label === 'Distribution Linux')
       expect(lmdeCheck?.status, `${version}: ${lmdeCheck?.detail}`).toBe('ok')
       expect(lmdeCheck?.detail).toContain('dérivé Debian 12')
+      const lmde7Pre = await preflightWithHost('pterodactyl', version, params, lmde7)
+      const lmde7Check = lmde7Pre.checks.find((c) => c.label === 'Distribution Linux')
+      expect(lmde7Check?.status, `${version}: ${lmde7Check?.detail}`).toBe('ok')
+      expect(lmde7Check?.detail).toContain('dérivé Debian 13')
     }
 
     const kaliPre = await preflightWithHost('pterodactyl', 'v2.0.0', params, kali)
@@ -1941,7 +2105,7 @@ describe('Compatibilité des distributions Linux', () => {
     expect(kaliCheck?.detail).toContain('Distributions acceptées : Ubuntu, Debian')
   })
 
-  it('Certbot sur dnf : EPEL adapté à la famille EL (RHEL, CentOS Stream, Oracle, Alma/Rocky), Fedora sans EPEL', () => {
+  it('Certbot sur dnf : EPEL adapté à la famille EL (RHEL, CentOS Stream, Oracle, Alma/Rocky), Fedora sans EPEL', async () => {
     const step = certbotStep('ssl', 'Certificat SSL')
     expect(step.script).toContain('epel-next-release')
     expect(step.script).toContain('oracle-epel-release-el')
@@ -1949,7 +2113,7 @@ describe('Compatibilité des distributions Linux', () => {
     expect(step.script).toContain('codeready-builder-for-rhel-')
     expect(step.script).toContain('ol${EL_VER}_developer_EPEL')
     expect(step.script).toContain('dnf install -y certbot python3-certbot-nginx')
-    bashSyntaxCheck(step.script, 'certbotStep')
+    await bashSyntaxCheck(step.script, 'certbotStep')
   })
 
   it('MySQL : accepte Debian 12 et Debian 13, refuse Kali et Ubuntu 20.04', async () => {

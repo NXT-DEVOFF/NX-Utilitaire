@@ -2,6 +2,7 @@ import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '..
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import {
   accessHostPorts,
+  certbotDeleteStep,
   check,
   collectHost,
   composeDeployScript,
@@ -182,6 +183,8 @@ ${httpCodeSnippet('http://127.0.0.1:$NX_PORT/', HTTP_OK)}echo "Dockge répond su
 
   async uninstall(ctx: InstallerContext) {
     const access = resolveAccess(ctx.params, 'ip')
-    return [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-dockge')]
+    const steps: PlanStep[] = [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-dockge')]
+    if (access.ssl) steps.push({ ...certbotDeleteStep(), env: { NX_DOMAIN: access.domain } })
+    return steps
   }
 }

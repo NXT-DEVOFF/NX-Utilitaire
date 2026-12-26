@@ -14,7 +14,11 @@ const dryRun = args.includes('--dry-run')
 const bodyFileIndex = args.indexOf('--body-file')
 const bodyFile = bodyFileIndex >= 0 ? args[bodyFileIndex + 1] : null
 
-const ASSETS = ['NX-UTILITAIRE-Setup.exe', 'NX-UTILITAIRE-Portable.exe']
+const APP_ASSETS = ['NX-UTILITAIRE-Setup.exe', 'NX-UTILITAIRE-Portable.exe']
+// Fichiers lus par electron-updater : latest.yml (version + empreinte SHA-512) et le
+// blockmap du Setup (téléchargement différentiel). Ils sont joints sans figurer dans le tableau.
+const UPDATE_ASSETS = ['latest.yml', 'NX-UTILITAIRE-Setup.exe.blockmap']
+const ASSETS = [...APP_ASSETS, ...UPDATE_ASSETS]
 const START = '<!-- nx-assets:start -->'
 const END = '<!-- nx-assets:end -->'
 
@@ -62,7 +66,40 @@ async function uploadAsset(releaseId, name, filePath) {
   return JSON.parse(text)
 }
 
+// Vérifie que latest.yml correspond bien au Setup construit (version, cible et SHA-512).
+function validateUpdaterMetadata() {
+  const ymlPath = path.join(root, 'release', 'latest.yml')
+  const setupPath = path.join(root, 'release', 'NX-UTILITAIRE-Setup.exe')
+  const text = fs.readFileSync(ymlPath, 'utf8')
+  const version = /^version:\s*['"]?([^'"\r\n]+)['"]?\s*$/m.exec(text)?.[1]?.trim() || ''
+  const target = /^path:\s*['"]?([^'"\r\n]+)['"]?\s*$/m.exec(text)?.[1]?.trim() || ''
+  const ymlSha = /^sha512:\s*['"]?([^'"\r\n]+)['"]?\s*$/m.exec(text)?.[1]?.trim() || ''
+  if (!version) throw new Error('latest.yml ne contient pas de version.')
+  if (target !== 'NX-UTILITAIRE-Setup.exe') {
+    throw new Error(`latest.yml pointe vers « ${target || 'aucun fichier'} » au lieu de NX-UTILITAIRE-Setup.exe.`)
+  }
+  if (tag && version !== tag.replace(/^v/, '')) {
+    throw new Error(`Version de latest.yml (${version}) différente du tag (${tag}).`)
+  }
+  const setupBuf = fs.readFileSync(setupPath)
+  const expectedSha = crypto.createHash('sha512').update(setupBuf).digest('base64')
+  if (ymlSha !== expectedSha) throw new Error('Empreinte sha512 de latest.yml différente de NX-UTILITAIRE-Setup.exe.')
+  // electron-updater uses the per-file entry (files[0].sha512) for the actual download check.
+  const fileBlock = /files:\s*\n\s*-\s*url:\s*['"]?([^'"\r\n]+)['"]?\s*\n\s*sha512:\s*['"]?([^'"\r\n]+)['"]?\s*\n\s*size:\s*(\d+)/.exec(text)
+  if (!fileBlock) throw new Error('latest.yml ne décrit pas le fichier Setup.')
+  if (fileBlock[1].trim() !== 'NX-UTILITAIRE-Setup.exe') {
+    throw new Error(`latest.yml décrit « ${fileBlock[1].trim()} » au lieu de NX-UTILITAIRE-Setup.exe.`)
+  }
+  if (fileBlock[2].trim() !== expectedSha) {
+    throw new Error('Empreinte sha512 de files[0] dans latest.yml différente de NX-UTILITAIRE-Setup.exe.')
+  }
+  if (Number(fileBlock[3]) !== setupBuf.length) {
+    throw new Error('Taille de files[0] dans latest.yml différente de NX-UTILITAIRE-Setup.exe.')
+  }
+}
+
 function readAssets() {
+  validateUpdaterMetadata()
   return ASSETS.map((name) => {
     const file = path.join(root, 'release', name)
     if (!fs.existsSync(file) || fs.statSync(file).size === 0) {
@@ -81,11 +118,12 @@ const nbsp = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f')
 const mo = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' Mo'
 
 function buildBlock(repoSlug, relTag, assets) {
-  const rows = assets.map(
+  const tableAssets = assets.filter((a) => APP_ASSETS.includes(a.name))
+  const rows = tableAssets.map(
     (a) =>
       `| [\`${a.name}\`](https://github.com/${repoSlug}/releases/download/${relTag}/${a.name}) | ${nbsp(a.size)} octets (${mo(a.size)}) | \`${a.sha256}\` |`
   )
-  const powershell = assets.map((a) => `Get-FileHash .\\${a.name} -Algorithm SHA256`).join('\n')
+  const powershell = tableAssets.map((a) => `Get-FileHash .\\${a.name} -Algorithm SHA256`).join('\n')
   return `${START}
 ### Fichiers téléchargeables
 
@@ -100,6 +138,8 @@ ${powershell}
 \`\`\`
 
 La valeur affichée doit être identique à la colonne SHA-256 ci-dessus.
+
+Les métadonnées de mise à jour automatique (\`latest.yml\` et \`NX-UTILITAIRE-Setup.exe.blockmap\`) sont aussi jointes à la release ; elles ne figurent pas dans le tableau ci-dessus.
 ${END}`
 }
 
@@ -201,13 +241,18 @@ async function main() {
     }
     console.log(`${a.name} : ${nbsp(a.size)} octets, SHA-256 ${a.sha256}`)
   }
-  if (!(final.body || '').includes(`\`${assets[0].sha256}\``) || !(final.body || '').includes(`\`${assets[1].sha256}\``)) {
-    throw new Error('Les notes de release ne contiennent pas les empreintes attendues.')
+  for (const name of APP_ASSETS) {
+    const asset = assets.find((a) => a.name === name)
+    if (!asset || !(final.body || '').includes(`\`${asset.sha256}\``)) {
+      throw new Error(`Les notes de release ne contiennent pas l’empreinte attendue pour ${name}.`)
+    }
   }
   console.log(`Release publiée : ${final.html_url}`)
 
   if (process.env.GITHUB_STEP_SUMMARY) {
-    const rows = assets.map((a) => `| \`${a.name}\` | ${nbsp(a.size)} octets (${mo(a.size)}) | \`${a.sha256}\` |`)
+    const rows = assets
+      .filter((a) => APP_ASSETS.includes(a.name))
+      .map((a) => `| \`${a.name}\` | ${nbsp(a.size)} octets (${mo(a.size)}) | \`${a.sha256}\` |`)
     fs.appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
       `### Release ${tag}\n\n| Fichier | Taille | SHA-256 |\n| --- | --- | --- |\n${rows.join('\n')}\n\n${final.html_url}\n`

@@ -430,7 +430,7 @@ function InstallWizard({
     setDnsError('')
   }
 
-  const applyNodeResult = (created: PterodactylNodeResult): void => {
+  const applyNodeResult = (created: PterodactylNodeResult, deployToken: string): void => {
     if (selectedVps.length !== 1) {
       toast.warn(
         t('Un seul VPS à la fois'),
@@ -438,12 +438,12 @@ function InstallWizard({
       )
       return
     }
-    setParams((p) => ({ ...p, panel_url: created.panelUrl, node_id: String(created.nodeId), node_token: created.token }))
-    setTouched((t) => ({ ...t, panel_url: true, node_id: true, node_token: true }))
+    setParams((p) => ({ ...p, panel_url: created.panelUrl, node_id: String(created.nodeId), deploy_token: deployToken }))
+    setTouched((t) => ({ ...t, panel_url: true, node_id: true, deploy_token: true }))
     setShowErrors(false)
     toast.success(
       t('Nœud Pterodactyl prêt'),
-      t('ID {id}, jeton et adresse du panel remplis. {count} allocation(s) configurée(s) sur le nœud.', {
+      t('ID {id} et adresse du panel remplis ; la clé Application API est reportée dans le champ Wings. {count} allocation(s) configurée(s) sur le nœud.', {
         id: created.nodeId,
         count: created.allocations.length
       })
@@ -661,7 +661,7 @@ function InstallWizard({
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-ink">{t('Créer le nœud Pterodactyl et la configuration Wings')}</p>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-                    {t('L’assistant crée l’emplacement, le nœud et les allocations via l’API Application du panel, puis remplit l’ID du nœud, le jeton et l’adresse du panel (ports et allocations inclus).')}
+                    {t('L’assistant crée l’emplacement, le nœud et les allocations via l’API Application du panel, puis remplit l’ID du nœud, l’adresse du panel et la clé Application API pour Wings.')}
                   </p>
                   {selectedVps.length > 1 ? (
                     <p className="mt-1 text-[11px] leading-relaxed text-amber-300">

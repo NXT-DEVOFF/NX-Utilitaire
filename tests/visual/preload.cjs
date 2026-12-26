@@ -414,6 +414,23 @@ const monitoringStatus = {
 }
 
 const ok = (value = null) => Promise.resolve(value)
+const eventListeners = new Set()
+let appUpdateStatus = {
+  state: 'downloaded',
+  mode: 'installed',
+  currentVersion: '1.2.0',
+  latestVersion: '1.3.0',
+  percent: 100,
+  transferred: 104857600,
+  total: 104857600,
+  bytesPerSecond: 0,
+  error: '',
+  lastCheckedAt: iso(-4 * 60_000),
+  autoCheck: true,
+  canCheck: true,
+  canInstall: true,
+  installOnQuit: true
+}
 
 const api = {
   app: {
@@ -422,7 +439,7 @@ const api = {
         name: 'NX-UTILITAIRE',
         publisher: 'NX',
         slogan: 'All your VPS deployments, one tool.',
-        version: '1.0.0',
+        version: '1.2.0',
         electron: '36.9.5',
         chrome: '136.0.0.0',
         node: '22.14.0',
@@ -441,6 +458,12 @@ const api = {
         notifications,
         unreadNotifications: 1
       })
+  },
+  updates: {
+    status: () => ok({ ...appUpdateStatus }),
+    check: () => ok({ ...appUpdateStatus }),
+    install: () => ok(),
+    openReleasePage: () => ok()
   },
   settings: {
     get: () => ok({ ...settings }),
@@ -599,8 +622,18 @@ const api = {
     }
   },
   events: {
-    on: () => () => undefined
+    on: (callback) => {
+      eventListeners.add(callback)
+      return () => eventListeners.delete(callback)
+    }
   }
 }
 
 contextBridge.exposeInMainWorld('nx', api)
+// Test-only helper used by the visual test to exercise every update status.
+contextBridge.exposeInMainWorld('__nxVisual', {
+  setUpdateStatus: (patch) => {
+    appUpdateStatus = { ...appUpdateStatus, ...patch }
+    for (const callback of eventListeners) callback({ type: 'app-update', update: { ...appUpdateStatus } })
+  }
+})
