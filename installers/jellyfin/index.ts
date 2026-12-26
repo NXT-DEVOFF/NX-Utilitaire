@@ -2,6 +2,7 @@ import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '..
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import {
   accessHostPorts,
+  certbotDeleteStep,
   check,
   collectHost,
   composeDeployScript,
@@ -110,7 +111,9 @@ export const jellyfinInstaller: InstallerModule = {
         id: 'verify',
         title: 'Vérification du conteneur et de l’accès web',
         script: `docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --format '{{.Name}} {{.Service}} {{.State}}' | tee /dev/stderr | grep -c running
-${httpCodeSnippet('http://127.0.0.1:$NX_PORT/health', '200', 40, 3)}echo "Jellyfin répond sur le port $NX_PORT."
+# /health répond 200 pendant le démarrage (état « Degraded ») : attendre aussi l’interface web,
+# qui ne répond qu’une fois les migrations et l’initialisation terminées.
+${httpCodeSnippet('http://127.0.0.1:$NX_PORT/', '200|301|302|303|307|308', 40, 3)}${httpCodeSnippet('http://127.0.0.1:$NX_PORT/health', '200', 20, 3)}echo "Jellyfin répond sur le port $NX_PORT."
 `,
         verify: 'echo "Jellyfin opérationnel"'
       }
@@ -179,6 +182,8 @@ ${httpCodeSnippet('http://127.0.0.1:$NX_PORT/health', '200', 40, 3)}echo "Jellyf
 
   async uninstall(ctx: InstallerContext) {
     const access = resolveAccess(ctx.params, 'ip')
-    return [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-jellyfin')]
+    const steps: PlanStep[] = [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-jellyfin')]
+    if (access.ssl) steps.push({ ...certbotDeleteStep(), env: { NX_DOMAIN: access.domain } })
+    return steps
   }
 }

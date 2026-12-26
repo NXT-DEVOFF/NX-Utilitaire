@@ -1,6 +1,12 @@
 appId: com.nx.utilitaire
 productName: NX-UTILITAIRE
 copyright: Copyright © 2026 NX
+# Source des mises à jour automatiques : releases GitHub publiées (lues par electron-updater).
+publish:
+  provider: github
+  owner: NXT-DEVOFF
+  repo: NX-Utilitaire
+  releaseType: release
 directories:
   output: release
   buildResources: resources

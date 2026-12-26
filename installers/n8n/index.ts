@@ -2,6 +2,7 @@ import type { InstallerContext, InstallerModule, PlanResult, PlanStep } from '..
 import type { ParamField, PreflightResult, VerifyResult, VersionOption } from '../../src/shared/types'
 import {
   accessHostPorts,
+  certbotDeleteStep,
   check,
   collectHost,
   composeDeployScript,
@@ -54,7 +55,7 @@ const COMPOSE = `services:
       - N8N_PORT=5678
       - N8N_PROTOCOL=\${NX_N8N_PROTOCOL}
       - N8N_SECURE_COOKIE=\${NX_N8N_SECURE_COOKIE}
-      - WEBHOOK_URL=\${NX_N8N_PROTOCOL}://\${NX_N8N_HOST}/
+      - WEBHOOK_URL=\${NX_N8N_WEBHOOK_URL}
     volumes:
       - ./n8n_data:/home/node/.n8n`
 
@@ -99,13 +100,17 @@ export const n8nInstaller: InstallerModule = {
     if (access.errors.length) throw new Error(access.errors[0])
     const useSsl = access.mode === 'domain' && access.ssl
     const publicHost = access.mode === 'domain' ? access.domain : ctx.vps.host
+    const protocol = useSsl ? 'https' : 'http'
+    // Behind Nginx the public URL uses the default port; in direct IP mode the webhook URL keeps the exposed port.
+    const webhookUrl = access.mode === 'domain' ? `${protocol}://${publicHost}/` : `${protocol}://${publicHost}:${port}/`
     const steps: PlanStep[] = [
       dockerInstallStep(),
       {
         id: 'deploy',
         title: 'Déploiement de n8n (Docker Compose)',
         description: 'Image officielle docker.n8n.io/n8nio/n8n, données persistantes dans ./n8n_data',
-        script: composeDeployScript({
+        // The official image runs as node (UID/GID 1000): pre-create the bind mount with the right owner.
+        script: `mkdir -p '${DIR}/n8n_data'\nchown -R 1000:1000 '${DIR}/n8n_data'\nchmod 700 '${DIR}/n8n_data'\n` + composeDeployScript({
           dir: DIR,
           composeYaml: COMPOSE,
           envLines: [
@@ -113,14 +118,16 @@ export const n8nInstaller: InstallerModule = {
             'NX_BIND_IP=$NX_BIND_IP',
             'NX_N8N_HOST=$NX_N8N_HOST',
             'NX_N8N_PROTOCOL=$NX_N8N_PROTOCOL',
-            'NX_N8N_SECURE_COOKIE=$NX_N8N_SECURE_COOKIE'
+            'NX_N8N_SECURE_COOKIE=$NX_N8N_SECURE_COOKIE',
+            'NX_N8N_WEBHOOK_URL=$NX_N8N_WEBHOOK_URL'
           ]
         }),
         env: {
           NX_BIND_IP: access.mode === 'domain' ? '127.0.0.1' : '0.0.0.0',
           NX_N8N_HOST: publicHost,
-          NX_N8N_PROTOCOL: useSsl ? 'https' : 'http',
-          NX_N8N_SECURE_COOKIE: useSsl ? 'true' : 'false'
+          NX_N8N_PROTOCOL: protocol,
+          NX_N8N_SECURE_COOKIE: useSsl ? 'true' : 'false',
+          NX_N8N_WEBHOOK_URL: webhookUrl
         },
         verify: `docker compose --project-directory '${DIR}' -f '${DIR}/docker-compose.yml' ps --format '{{.Name}} {{.State}}'`
       },
@@ -197,6 +204,8 @@ ${httpCodeSnippet('http://127.0.0.1:$NX_PORT/healthz', '200', 30, 3)}echo "n8n r
 
   async uninstall(ctx: InstallerContext) {
     const access = resolveAccess(ctx.params, 'ip')
-    return [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-n8n')]
+    const steps: PlanStep[] = [composeUninstallStep(DIR), ...domainProxyUninstallSteps(access, 'nx-n8n')]
+    if (access.ssl) steps.push({ ...certbotDeleteStep(), env: { NX_DOMAIN: access.domain } })
+    return steps
   }
 }

@@ -9,6 +9,7 @@ import { recoverInterruptedInstallations } from './deployment/engine'
 import { isBackupSchedulerBusy, startBackupScheduler, stopBackupScheduler, waitForBackupSchedulerIdle } from './backups/backupScheduleService'
 import { isMonitoringBusy, startMonitoringScheduler, stopMonitoringScheduler, waitForMonitoringIdle } from './monitoring/monitorService'
 import { closeAllSessions } from './ssh/sshManager'
+import { initAppUpdateService } from './updates/appUpdateService'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -53,6 +54,7 @@ async function bootstrap(): Promise<void> {
   // Installations left 'running' or 'queued' by a previous session become 'interrupted'.
   recoverInterruptedInstallations()
   registerIpcHandlers()
+  initAppUpdateService()
   startBackupScheduler()
   startMonitoringScheduler()
   Menu.setApplicationMenu(null)

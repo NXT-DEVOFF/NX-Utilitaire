@@ -83,6 +83,12 @@ try {
     returnByValue: true
   })
   console.log('Logiciels disponibles (IPC réel) :', catalogRes.result?.result?.value)
+  const updateRes = await send('Runtime.evaluate', {
+    expression: `window.nx.updates.status().then(s => JSON.stringify({ mode: s.mode, state: s.state, canCheck: s.canCheck, currentVersion: s.currentVersion }))`,
+    awaitPromise: true,
+    returnByValue: true
+  })
+  console.log('Mises à jour (IPC réel) :', updateRes.result?.result?.value)
   const shot = await send('Page.captureScreenshot', { format: 'png' })
   if (shot.result?.data) {
     fs.writeFileSync(screenshotPath, Buffer.from(shot.result.data, 'base64'))

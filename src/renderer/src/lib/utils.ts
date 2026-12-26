@@ -9,7 +9,7 @@ export function errText(err: unknown): string {
   const fallback = t('Erreur inconnue')
   let msg = err instanceof Error ? err.message : String(err ?? fallback)
   msg = msg.replace(/^Error invoking remote method '[^']+':\s*/i, '')
-  msg = msg.replace(/^(Error|UnhandledError):\s*/i, '')
+  msg = msg.replace(/^(AppUpdateError|Error|UnhandledError):\s*/i, '')
   return msg.trim() || fallback
 }
 

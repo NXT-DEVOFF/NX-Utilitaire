@@ -16,7 +16,7 @@ export interface PterodactylNodeAssistantProps {
   defaultAllocationIp?: string
   defaultMemoryMb?: number
   defaultDiskMb?: number
-  onApply?: (result: PterodactylNodeResult) => void
+  onApply?: (result: PterodactylNodeResult, deployToken: string) => void
 }
 
 const NODE_NAME_RE = /^[A-Za-z0-9 _.-]{1,100}$/
@@ -202,7 +202,7 @@ export function PterodactylNodeAssistant({
       {onApply ? (
         <Button
           onClick={() => {
-            onApply(result)
+            onApply(result, apiKey.trim())
             close()
           }}
         >
@@ -367,7 +367,7 @@ export function PterodactylNodeAssistant({
               {showToken ? result.configYaml : result.configYaml.replace(/^(token:[ \t]*)'.*'$/m, "$1'••••••••••••••••••••••••'")}
             </pre>
             <p className="mt-2 text-[11px] leading-relaxed text-ink-muted">
-              {t('Le jeton et la configuration sont masqués par défaut : affichez le jeton avec l’œil pour copier la configuration complète. L’assistant Wings installe le démon et exécute « wings configure » avec l’ID et le jeton du nœud : la configuration est alors écrite dans /etc/pterodactyl/config.yml. Ce fichier généré sert de référence ou de secours.')}
+              {t('Le jeton et la configuration sont masqués par défaut : affichez le jeton avec l’œil pour copier la configuration complète. L’assistant Wings installe le démon et exécute « wings configure » avec l’ID du nœud et la clé Application API saisie ci-dessus : la configuration est écrite dans /etc/pterodactyl/config.yml. Ce fichier généré sert de référence ou de secours.')}
             </p>
           </div>
         </div>
@@ -377,7 +377,7 @@ export function PterodactylNodeAssistant({
             <ShieldAlert size={15} className="mt-0.5 shrink-0 text-emerald-400" />
             <span>
               {t('Créez une clé dans le panel :')} <strong className="text-ink-soft">Admin → Application API</strong>,{' '}
-              {t('avec les droits lecture et écriture sur Locations, Nodes et Allocations (ou une clé administrateur). La clé reste en mémoire pour cette requête : elle n’est ni enregistrée ni journalisée.')}
+              {t('avec les droits lecture et écriture sur Nodes, Locations et Allocations (ou une clé administrateur). La clé n’est jamais journalisée. Le bouton « Utiliser dans l’assistant Wings » la recopie dans le formulaire Wings (chiffrée avec les secrets de l’installation) pour que « wings configure » récupère la configuration du nœud.')}
             </span>
           </div>
 
@@ -393,7 +393,7 @@ export function PterodactylNodeAssistant({
                   spellCheck={false}
                 />
               </Field>
-              <Field label={t('Clé Application API')} required help={t('Jeton Bearer de l’API Application du panel. Jamais enregistré.')}>
+              <Field label={t('Clé Application API')} required help={t('Jeton Bearer de l’API Application du panel. Jamais journalisé.')}>
                 <div className="relative">
                   <Input
                     type={showKey ? 'text' : 'password'}

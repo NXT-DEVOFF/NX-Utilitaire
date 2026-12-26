@@ -17,6 +17,7 @@ import * as monitoring from '../monitoring/monitorService'
 import { countUnreadNotifications, listNotifications } from '../monitoring/notificationService'
 import { encryptionAvailable } from '../security/secretStore'
 import { listActivities } from '../security/audit'
+import * as appUpdates from '../updates/appUpdateService'
 import { all, get } from '../database/db'
 import type { AppOverview, BackupScheduleInput, CatalogEntry, InstallArgs, PterodactylNodeInput, Settings, VpsInput, VpsTestInput } from '@shared/types'
 
@@ -73,6 +74,12 @@ export function registerIpcHandlers(): void {
       unreadNotifications: countUnreadNotifications()
     }
   })
+
+  // ---------- Application updates (GitHub releases) ----------
+  handle('updates:status', () => appUpdates.getAppUpdateStatus())
+  handle('updates:check', () => appUpdates.checkForAppUpdates())
+  handle('updates:install', () => appUpdates.installAppUpdate())
+  handle('updates:openReleasePage', () => appUpdates.openAppReleasePage())
 
   handle('settings:get', () => getSettings())
   handle('settings:update', (_e, patch: Partial<Settings>) => updateSettings(patch ?? {}))

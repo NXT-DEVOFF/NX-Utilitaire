@@ -25,6 +25,8 @@ const PANEL_CRON = '/etc/cron.d/pterodactyl'
 const PANEL_NGINX = '/etc/nginx/sites-available/pterodactyl.conf'
 const BACKUP_DIR = '/var/backups/nx-utilitaire'
 const BACKUP_POINTER = `${BACKUP_DIR}/pterodactyl-panel-last-backup.txt`
+const PHP83_PACKAGES =
+  'php8.3-cli php8.3-common php8.3-gd php8.3-mysql php8.3-mbstring php8.3-bcmath php8.3-xml php8.3-curl php8.3-zip php8.3-intl php8.3-sqlite3 php8.3-fpm php8.3-opcache php8.3-redis'
 
 interface ParsedPanelVersion {
   raw: string
@@ -51,6 +53,45 @@ function panelWebProbe(access: ReturnType<typeof resolveAccess>): string {
       : `-H "Host: ${access.domain}" "http://127.0.0.1/"`
   }
   return '"http://127.0.0.1/"'
+}
+
+/** Shell function: adds the signed Sury PHP repository when PHP 8.3 is not in the distribution repositories. */
+function suryPhpRepoFunction(): string {
+  return `ensure_php83_repo() {
+if apt-cache show php8.3-cli >/dev/null 2>&1; then return 0; fi
+apt-get update -y
+if apt-cache show php8.3-cli >/dev/null 2>&1; then return 0; fi
+DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates gnupg lsb-release >/dev/null
+CODENAME=""
+if [ -r /etc/os-release ]; then
+  . /etc/os-release
+  case "\${ID:-}" in
+    ubuntu) CODENAME="\${UBUNTU_CODENAME:-\${VERSION_CODENAME:-}}" ;;
+    debian) CODENAME="\${VERSION_CODENAME:-}" ;;
+  esac
+  if [ -z "$CODENAME" ]; then
+    case " \${ID_LIKE:-} " in
+      *" ubuntu "*) CODENAME="\${UBUNTU_CODENAME:-\${VERSION_CODENAME:-}}" ;;
+      *" debian "*) CODENAME="\${DEBIAN_CODENAME:-\${VERSION_CODENAME:-}}" ;;
+      *) CODENAME="\${VERSION_CODENAME:-}" ;;
+    esac
+  fi
+fi
+if [ -z "$CODENAME" ] && command -v lsb_release >/dev/null 2>&1; then CODENAME=$(lsb_release -sc); fi
+case "$CODENAME" in
+  ""|*[!a-z]*) echo "Nom de code Debian/Ubuntu introuvable pour le dépôt PHP 8.3." >&2; return 1 ;;
+esac
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://packages.sury.org/php/apt.gpg | gpg --dearmor --yes -o /etc/apt/keyrings/sury-php.gpg
+chmod a+r /etc/apt/keyrings/sury-php.gpg
+echo "deb [signed-by=/etc/apt/keyrings/sury-php.gpg] https://packages.sury.org/php/ $CODENAME main" > /etc/apt/sources.list.d/sury-php.list
+apt-get update -y
+if ! apt-cache show php8.3-cli >/dev/null 2>&1; then
+  echo "PHP 8.3 indisponible dans le dépôt Sury pour $CODENAME." >&2
+  return 1
+fi
+}
+`
 }
 
 /** Adds the static /assets/ Nginx location required by Pterodactyl 2.x (idempotent). */
@@ -282,10 +323,14 @@ function buildMajorUpgradeStep(targetMajor: number): PlanStep {
     id: 'update',
     title: 'Mise à jour majeure Pterodactyl (procédure officielle 1.x → 2.x)',
     description: 'Nouveau répertoire, .env conservé, dépendances Composer, migrations de la base puis bascule des répertoires ; l’ancienne version reste dans /var/www/pterodactyl-1.x.',
-    script: `PANEL_DIR="${PANEL_DIR}"
+    script: `${suryPhpRepoFunction()}PANEL_DIR="${PANEL_DIR}"
 NEW_DIR="${newDir}"
 OLD_DIR="/var/www/pterodactyl-1.x"
 TARGET="\${NX_VERSION#v}"
+if ! command -v php8.3 >/dev/null 2>&1; then
+  echo "PHP 8.3 requis pour Pterodactyl $TARGET (dépôt Sury sur Debian 12/13). Installez PHP 8.3 puis relancez la mise à jour." >&2
+  exit 1
+fi
 CURRENT_VERSION=$(cd "$PANEL_DIR" && ${panelConfigVersion('config/app.php')})
 if ! php8.3 -r 'exit(version_compare($argv[1], "1.12.0", ">=") && version_compare($argv[1], "2.0.0", "<") ? 0 : 1);' "$CURRENT_VERSION"; then
   echo "Version Pterodactyl détectée sur le VPS (\${CURRENT_VERSION:-inconnue}) incompatible : le passage à $TARGET exige Panel 1.12.0 ou plus récent dans la branche 1.x." >&2
@@ -304,13 +349,13 @@ if ! php8.3 -r 'exit(version_compare($argv[1], "10.11.0", ">=") ? 0 : 1);' "$DB_
   echo "MariaDB \${DB_VERSION:-inconnue} trop ancienne : Pterodactyl $TARGET exige MariaDB 10.11 ou plus récent." >&2
   exit 1
 fi
-if ! php8.3 -m 2>/dev/null | grep -qix intl; then
-  if command -v apt-get >/dev/null 2>&1; then
-    apt-get update -y >/dev/null 2>&1 || true
-    apt-get install -y php8.3-intl >/dev/null 2>&1 || true
-  fi
+PHP83_MODULES=$(php8.3 -m 2>/dev/null || true)
+if ! grep -qix intl <<< "$PHP83_MODULES"; then
+  ensure_php83_repo || { cleanup_work; echo "Dépôt PHP 8.3 introuvable pour installer php8.3-intl." >&2; exit 1; }
+  DEBIAN_FRONTEND=noninteractive apt-get install -y php8.3-intl >/dev/null 2>&1 || true
+  PHP83_MODULES=$(php8.3 -m 2>/dev/null || true)
 fi
-if ! php8.3 -m 2>/dev/null | grep -qix intl; then
+if ! grep -qix intl <<< "$PHP83_MODULES"; then
   cleanup_work
   echo "L’extension PHP intl (php8.3-intl) est requise pour Pterodactyl $TARGET. Installez-la puis relancez la mise à jour." >&2
   exit 1
@@ -561,25 +606,12 @@ export function buildPanelSteps(version: string, ssl: boolean, panelUrl: string,
     {
       id: 'system',
       title: 'Installation des dépendances, de PHP 8.3 et de Composer',
-      description: 'PHP 8.3 depuis les dépôts de la distribution ou le dépôt Sury (Debian, Ubuntu 22.04/26.04), installeur Composer vérifié par signature',
-      script: `export DEBIAN_FRONTEND=noninteractive
+      description: 'PHP 8.3 depuis les dépôts de la distribution ou le dépôt Sury (Debian 12/13, Ubuntu 22.04/26.04), installeur Composer vérifié par signature',
+      script: `${suryPhpRepoFunction()}export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y curl apt-transport-https ca-certificates gnupg git unzip tar lsb-release cron
-. /etc/os-release
-BASE_CODENAME="\${VERSION_CODENAME:-}"
-case " \${ID_LIKE:-} " in
-  *" ubuntu "*) BASE_CODENAME="\${UBUNTU_CODENAME:-\${VERSION_CODENAME:-}}" ;;
-  *" debian "*) BASE_CODENAME="\${DEBIAN_CODENAME:-\${VERSION_CODENAME:-}}" ;;
-esac
-if [ -z "$BASE_CODENAME" ]; then BASE_CODENAME=$(lsb_release -sc); fi
-if ! apt-cache show php8.3-cli >/dev/null 2>&1; then
-  install -d -m 0755 /etc/apt/keyrings
-  curl -fsSL https://packages.sury.org/php/apt.gpg | gpg --dearmor --yes -o /etc/apt/keyrings/sury-php.gpg
-  chmod a+r /etc/apt/keyrings/sury-php.gpg
-  echo "deb [signed-by=/etc/apt/keyrings/sury-php.gpg] https://packages.sury.org/php/ $BASE_CODENAME main" > /etc/apt/sources.list.d/sury-php.list
-  apt-get update -y
-fi
-apt-get install -y php8.3-cli php8.3-gd php8.3-mysql php8.3-mbstring php8.3-bcmath php8.3-xml php8.3-curl php8.3-zip php8.3-intl php8.3-sqlite3 php8.3-fpm php8.3-opcache php8.3-redis
+ensure_php83_repo
+apt-get install -y ${PHP83_PACKAGES}
 if command -v update-alternatives >/dev/null 2>&1; then
   update-alternatives --set php /usr/bin/php8.3 >/dev/null 2>&1 || true
 fi
@@ -587,6 +619,13 @@ if ! command -v php >/dev/null 2>&1; then
   ln -sf /usr/bin/php8.3 /usr/local/bin/php
 fi
 hash -r
+PHP83_MODULES=$(php8.3 -m)
+for MOD in gd pdo_mysql mbstring bcmath xml curl zip intl redis; do
+  if ! grep -qix "$MOD" <<< "$PHP83_MODULES"; then
+    echo "Extension PHP 8.3 manquante : $MOD" >&2
+    exit 1
+  fi
+done
 if ! command -v composer >/dev/null 2>&1; then
   EXPECTED=$(curl -fsSL https://composer.github.io/installer.sig)
   curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php
